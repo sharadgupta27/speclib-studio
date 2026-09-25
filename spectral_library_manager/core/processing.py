@@ -14,6 +14,18 @@ import numpy as np
 from .models import Sample, SensorProfile, Spectrum
 
 _FWHM_TO_SIGMA = 1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
+# The Gaussian response is integrated over +/- this many sigma (99.99 % of
+# its area) ...
+_SRF_HALF_WIDTH_SIGMA = 4.0
+# ... on an integration grid no coarser than this fraction of sigma.
+_SRF_STEP_PER_SIGMA = 0.1
+
+
+def _trapezoid(y: np.ndarray, x: np.ndarray) -> float:
+    """Trapezoidal integral, written out so it works on numpy 1.x
+    (``trapz``) and 2.x (``trapezoid``) alike."""
+
+    return float(np.sum((y[1:] + y[:-1]) * 0.5 * np.diff(x)))
 
 
 # ---------------------------------------------------------------------------
@@ -40,13 +52,26 @@ def resample_to_sensor(
     *,
     out_of_range: str = "nan",
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Convolve a source spectrum with each of ``sensor``'s Gaussian
-    band-response functions, producing one output value per sensor band.
+    """Simulates each of ``sensor``'s bands from a source spectrum by
+    integrating the source against the band's Gaussian spectral response
+    function (SRF):
 
-    Bands whose center lies outside the source spectrum's measured range
-    cannot be honestly estimated by convolution (the true response would
-    need data beyond what was measured), so by default they come back as
-    ``nan`` (``out_of_range="nan"``); pass ``"skip"`` to omit them entirely.
+        R_band = integral(SRF(l) * R(l) dl) / integral(SRF(l) dl)
+
+    The integral is evaluated with the trapezoidal rule on a dense grid
+    (step <= sigma/10 and <= the source's own median sampling interval),
+    onto which the source is linearly interpolated. Unlike a plain weighted
+    sum over the source samples, this is independent of how evenly the
+    source is sampled — e.g. an ASD's 1 nm grid, an ENVI library with
+    masked water bands, or a coarse multispectral profile.
+
+    The integral is taken over the part of the SRF the source actually
+    covers. Bands whose *center* lies outside the measured range cannot be
+    honestly estimated (more than half the response would be
+    extrapolated), so by default they come back as ``nan``
+    (``out_of_range="nan"``); pass ``"skip"`` to omit them entirely. NaN
+    source values (masked bands) are excluded from the integral; a band
+    whose SRF lies mostly (> 50 % of its area) on NaN is returned as NaN.
     """
 
     if out_of_range not in ("nan", "skip"):
@@ -55,6 +80,7 @@ def resample_to_sensor(
     src_w = np.asarray(wavelengths_nm, dtype=np.float64)
     src_v = np.asarray(values, dtype=np.float64)
     src_min, src_max = float(src_w.min()), float(src_w.max())
+    median_step = float(np.median(np.diff(src_w))) if src_w.size > 1 else 1.0
 
     bands = sorted(sensor.bands, key=lambda b: b.center_nm)
     out_centers: list[float] = []
@@ -63,19 +89,36 @@ def resample_to_sensor(
         in_range = src_min <= band.center_nm <= src_max
         if not in_range and out_of_range == "skip":
             continue
-        if not in_range:
-            out_centers.append(band.center_nm)
-            out_values.append(np.nan)
-            continue
-        weights = gaussian_bandpass_weights(src_w, band.center_nm, band.fwhm_nm)
-        if weights.sum() <= 0:
-            out_centers.append(band.center_nm)
-            out_values.append(np.nan)
-            continue
         out_centers.append(band.center_nm)
-        out_values.append(float(np.dot(weights, src_v)))
+        if not in_range:
+            out_values.append(np.nan)
+            continue
+        out_values.append(_integrate_band(src_w, src_v, band.center_nm, band.fwhm_nm, median_step))
 
     return np.asarray(out_centers, dtype=np.float64), np.asarray(out_values, dtype=np.float64)
+
+
+def _integrate_band(src_w: np.ndarray, src_v: np.ndarray, center: float, fwhm: float, median_step: float) -> float:
+    sigma = fwhm * _FWHM_TO_SIGMA
+    lo = max(center - _SRF_HALF_WIDTH_SIGMA * sigma, float(src_w[0]))
+    hi = min(center + _SRF_HALF_WIDTH_SIGMA * sigma, float(src_w[-1]))
+    step = max(min(sigma * _SRF_STEP_PER_SIGMA, median_step), 1e-3)
+    n = max(int(np.ceil((hi - lo) / step)) + 1, 3)
+    grid = np.linspace(lo, hi, n)
+    srf = np.exp(-0.5 * ((grid - center) / sigma) ** 2)
+    interp = np.interp(grid, src_w, src_v)  # NaN in the source propagates to its neighbours
+    valid = np.isfinite(interp)
+    total = _trapezoid(srf, grid)
+    if total <= 0:
+        return float("nan")
+    if not valid.all():
+        covered = _trapezoid(np.where(valid, srf, 0.0), grid)
+        if covered < 0.5 * total:
+            return float("nan")
+        srf = np.where(valid, srf, 0.0)
+        interp = np.where(valid, interp, 0.0)
+        total = covered
+    return _trapezoid(srf * interp, grid) / total
 
 
 def resample_spectrum_to_sensor(
@@ -159,9 +202,12 @@ def normalize(
         if wavelengths_nm is None:
             raise ValueError("method='area' requires wavelengths_nm")
         w = np.asarray(wavelengths_nm, dtype=np.float64)
-        # Manual trapezoidal rule: avoids relying on numpy.trapz (deprecated
-        # in numpy>=2.0) or numpy.trapezoid (unavailable in numpy<2.0).
-        denom = float(np.sum((v[1:] + v[:-1]) / 2.0 * np.diff(w)))
+        # Integrate over the measured (finite) samples only, so an isolated
+        # masked band doesn't make the whole area NaN.
+        finite = np.isfinite(v)
+        if finite.sum() < 2:
+            raise ValueError("cannot normalize (method='area'): fewer than 2 finite values")
+        denom = _trapezoid(v[finite], w[finite])
     else:
         raise ValueError(f"unknown normalization method {method!r}")
     if denom == 0 or not np.isfinite(denom):
@@ -173,9 +219,23 @@ def normalize(
 # Savitzky-Golay smoothing
 # ---------------------------------------------------------------------------
 def savgol_smooth(values: np.ndarray, window_length: int | None = None, polyorder: int = 2) -> np.ndarray:
+    """Savitzky-Golay smoothing (assumes near-uniform band spacing, as
+    spectrometer grids are).
+
+    NaN gaps (masked or missing bands, common in real library data) are
+    linearly bridged for the fit and put back afterwards, so a missing
+    band stays missing instead of spreading NaN across a whole window."""
+
     from scipy.signal import savgol_filter
 
     v = np.asarray(values, dtype=np.float64)
+    missing = ~np.isfinite(v)
+    if missing.any():
+        if (~missing).sum() < 2:
+            raise ValueError("fewer than 2 finite values to smooth")
+        idx = np.arange(v.size)
+        v = v.copy()
+        v[missing] = np.interp(idx[missing], idx[~missing], v[~missing])
     n = v.size
     if window_length is None:
         window_length = min(11, n - 1 if n % 2 == 0 else n)
@@ -185,7 +245,9 @@ def savgol_smooth(values: np.ndarray, window_length: int | None = None, polyorde
         raise ValueError(f"window_length ({window_length}) must be <= number of bands ({n})")
     if window_length <= polyorder:
         raise ValueError(f"window_length ({window_length}) must be > polyorder ({polyorder})")
-    return savgol_filter(v, window_length=window_length, polyorder=polyorder)
+    smoothed = savgol_filter(v, window_length=window_length, polyorder=polyorder)
+    smoothed[missing] = np.nan
+    return smoothed
 
 
 def smooth_spectrum(spectrum: Spectrum, window_length: int | None = None, polyorder: int = 2) -> Spectrum:

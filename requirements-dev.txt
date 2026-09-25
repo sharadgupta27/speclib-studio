@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest>=7.0
+PyQt5>=5.15
+pyarrow>=10.0
+spectral>=0.23

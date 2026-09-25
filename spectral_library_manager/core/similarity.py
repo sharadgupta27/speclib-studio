@@ -1,9 +1,14 @@
 """Similarity metrics between two spectra (e.g. a raster pixel spectrum and a
 library entry), and ranking a library against a query spectrum.
 
-All metrics operate on a *common wavelength grid*; :func:`align_to_common_grid`
-linearly interpolates both spectra onto the overlapping wavelength range so
-spectra measured on different instruments/sensors can still be compared.
+All metrics operate on a *common wavelength grid*. :func:`align_to_common_grid`
+compares two spectra at the band positions of the *coarser* of the two,
+within their overlapping range — interpolating only the finer spectrum, so
+no values are invented between a multispectral pixel's few bands. When the
+query comes from a known sensor, :func:`rank_library` goes one step
+further and convolves each library spectrum with that sensor's band
+response functions first (the physically correct way to see a
+field/lab spectrum "through" a multispectral sensor).
 """
 
 from __future__ import annotations
@@ -12,18 +17,31 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .models import Sample, SimilarityScore, Spectrum
+from .models import Sample, SensorProfile, SimilarityScore, Spectrum
+from .processing import resample_to_sensor
 
 METRIC_LOWER_IS_BETTER = {"spectral_angle_deg", "rmse", "sid"}
 METRIC_HIGHER_IS_BETTER = {"correlation"}
-ALL_METRICS = tuple(METRIC_LOWER_IS_BETTER | METRIC_HIGHER_IS_BETTER)
+ALL_METRICS = ("spectral_angle_deg", "correlation", "rmse", "sid")
+
+# Short display names and units, for the UI.
+METRIC_LABELS = {
+    "spectral_angle_deg": ("Spectral angle (SAM)", "°"),
+    "correlation": ("Correlation (r)", ""),
+    "rmse": ("RMSE", ""),
+    "sid": ("Spectral information divergence", ""),
+}
 
 
 def align_to_common_grid(
     w1: np.ndarray, v1: np.ndarray, w2: np.ndarray, v2: np.ndarray, n_points: int | None = None
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Resample both spectra (by linear interpolation) onto a shared grid
-    spanning their overlapping wavelength range."""
+    """Put two spectra on a shared wavelength grid within their overlap.
+
+    By default the grid is the coarser spectrum's own band positions inside
+    the overlap (so a 10-band pixel is compared at its 10 bands, not at
+    points interpolated between them); pass ``n_points`` for an evenly
+    spaced grid instead."""
 
     w1 = np.asarray(w1, dtype=np.float64)
     v1 = np.asarray(v1, dtype=np.float64)
@@ -38,8 +56,12 @@ def align_to_common_grid(
             f"[{w2.min():.0f}, {w2.max():.0f}] nm"
         )
     if n_points is None:
-        n_points = max(min(len(w1), len(w2)), 16)
-    grid = np.linspace(lo, hi, n_points)
+        coarse = w1 if len(w1) <= len(w2) else w2
+        grid = coarse[(coarse >= lo) & (coarse <= hi)]
+        if grid.size < 2:
+            grid = np.linspace(lo, hi, max(min(len(w1), len(w2)), 2))
+    else:
+        grid = np.linspace(lo, hi, n_points)
     return grid, np.interp(grid, w1, v1), np.interp(grid, w2, v2)
 
 
@@ -133,23 +155,41 @@ def rank_library(
     pairs: list[tuple[Sample, Spectrum]],
     metric: str = "spectral_angle_deg",
     top_n: int | None = None,
+    sensor: SensorProfile | None = None,
 ) -> list[RankedMatch]:
     """Rank every (sample, spectrum) pair in a library against a query
     spectrum by the given metric, most-similar first. Pairs that fail to
     compare (e.g. no wavelength overlap, degenerate spectrum) are silently
-    skipped rather than aborting the whole ranking."""
+    skipped rather than aborting the whole ranking.
+
+    If ``sensor`` is given, the query is taken to be that sensor's band
+    values (at its band centers) and every library spectrum is first
+    convolved with the sensor's spectral response functions — so a
+    Sentinel-2 pixel is compared against what Sentinel-2 *would have
+    measured* over each library target, not against a linear
+    interpolation of the library curve."""
 
     if metric not in _METRIC_FUNCS:
         raise ValueError(f"unknown metric {metric!r}; choose one of {ALL_METRICS}")
 
     func = _METRIC_FUNCS[metric]
+    query_w = np.asarray(query_w, dtype=np.float64)
+    query_v = np.asarray(query_v, dtype=np.float64)
     results: list[RankedMatch] = []
     for sample, spectrum in pairs:
         try:
             ref_w, ref_v = spectrum.as_arrays()
-            _, aq, ar = align_to_common_grid(query_w, query_v, ref_w, ref_v)
+            if sensor is not None:
+                conv_w, conv_v = resample_to_sensor(ref_w, ref_v, sensor)
+                aq, ar = query_v, np.interp(query_w, conv_w, conv_v, left=np.nan, right=np.nan)
+                if np.isfinite(ar).sum() < 2:
+                    continue
+            else:
+                _, aq, ar = align_to_common_grid(query_w, query_v, ref_w, ref_v)
             score_value = func(aq, ar)
         except ValueError:
+            continue
+        if not np.isfinite(score_value):
             continue
         score = SimilarityScore(
             spectrum_id=spectrum.id,

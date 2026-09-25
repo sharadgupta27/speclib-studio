@@ -17,12 +17,14 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
+from .cleaning import infer_wavelength_scale, sort_and_deduplicate, to_fraction_if_percent
 from .importers import ImportDefaults
 from .models import ImportResult, Sample, Spectrum
 
 API_BASE = "https://ecosis.org/api"
-USER_AGENT = "spectral-library-manager-qgis-plugin/1.0 (+https://github.com/)"
-MAX_PAGE_SIZE = 500
+USER_AGENT = "spectral-library-manager-qgis-plugin/1.4 (+https://github.com/)"
+# The live API silently caps every page at 100 items, whatever ``stop`` asks for.
+MAX_PAGE_SIZE = 100
 
 
 class EcosisError(Exception):
@@ -94,42 +96,66 @@ def _try_float(value) -> float | None:
         return None
 
 
+def _field(item: dict, *names: str):
+    """First non-empty value among ``names``, matched case-insensitively —
+    EcoSIS datasets are free-form, and the same field shows up as e.g.
+    ``Latin Genus`` in one package and ``Latin genus`` in another."""
+
+    lowered = {str(k).strip().lower(): v for k, v in item.items() if k != "datapoints"}
+    for name in names:
+        value = lowered.get(name.lower())
+        if value not in (None, ""):
+            return value
+    return None
+
+
 def item_to_pair(item: dict, defaults: ImportDefaults = ImportDefaults()) -> tuple[Sample, Spectrum] | None:
     """Converts one ecosis.org ``/api/spectra/search/`` item into a
     ``(Sample, Spectrum)`` pair. Returns ``None`` if the item has fewer
-    than 2 usable (numeric wavelength, numeric value) datapoints."""
+    than 2 usable (numeric wavelength, numeric value) datapoints.
+
+    Units are decided from the data, not only the labels: many EcoSIS
+    records are labelled ``"Percent"`` yet hold fractional reflectance, so
+    values are only divided by 100 when they are evidently on a 0-100 scale
+    (see :func:`cleaning.to_fraction_if_percent`)."""
 
     datapoints = item.get("datapoints") or {}
-    pairs = []
+    raw_w, raw_v = [], []
     for wl_key, raw_value in datapoints.items():
         wl = _try_float(wl_key)
         value = _try_float(raw_value)
         if wl is not None and value is not None:
-            pairs.append((wl, value))
-    if len(pairs) < 2:
+            raw_w.append(wl)
+            raw_v.append(value)
+    if len(raw_w) < 2:
         return None
-    pairs.sort(key=lambda p: p[0])
-    wavelengths, values = zip(*pairs)
+    w, v, _notes = sort_and_deduplicate(raw_w, raw_v)
+    if w.size < 2:
+        return None
 
-    unit_hint = str(item.get("wavelengths", "")).lower()
-    wl_scale = 1000.0 if ("micro" in unit_hint or unit_hint in ("um", "microns")) else 1.0
-    wavelengths = tuple(w * wl_scale for w in wavelengths)
+    unit_hint = str(_field(item, "wavelengths", "wavelength units") or "").lower()
+    if "micro" in unit_hint or unit_hint in ("um", "microns"):
+        wl_scale = 1000.0
+    elif "nano" in unit_hint or unit_hint == "nm":
+        wl_scale = 1.0
+    else:
+        wl_scale = infer_wavelength_scale(w)
+    w = w * wl_scale
+    v, _percent_note = to_fraction_if_percent(v, defaults.value_type)
 
-    unit_label = str(item.get("Measurement Units") or item.get("Spectra units") or "").lower()
-    if "percent" in unit_label:
-        values = tuple(v / 100.0 for v in values)
-
-    genus = str(item.get("Latin Genus") or "").strip()
-    species = str(item.get("Latin species") or "").strip()
+    genus = str(_field(item, "Latin Genus") or "").strip()
+    species = str(_field(item, "Latin Species") or "").strip()
     taxon = " ".join(p for p in (genus, species) if p)
     item_id = str(item.get("_id", ""))
-    sample_code_base = taxon or str(item.get("project") or "ecosis_spectrum")
+    sample_code_base = taxon or str(_field(item, "sample name", "project") or "ecosis_spectrum")
     sample_code = f"{sample_code_base} [{item_id[-8:]}]" if item_id else sample_code_base
 
-    lon = _try_float(item.get("Longitude"))
-    lat = _try_float(item.get("Latitude"))
+    lon = _try_float(_field(item, "Longitude"))
+    lat = _try_float(_field(item, "Latitude"))
+    if lon is not None and lat is not None and not (-180 <= lon <= 180 and -90 <= lat <= 90):
+        lon = lat = None
     notes = " | ".join(
-        str(v) for v in (item.get("project"), item.get("affiliation"), item.get("Location Name")) if v
+        str(x) for x in (_field(item, "project"), _field(item, "affiliation"), _field(item, "Location Name")) if x
     )
 
     sample = Sample(
@@ -145,10 +171,10 @@ def item_to_pair(item: dict, defaults: ImportDefaults = ImportDefaults()) -> tup
     spectrum = Spectrum(
         id=None,
         sample_id=None,
-        wavelengths_nm=wavelengths,
-        values=values,
+        wavelengths_nm=tuple(w.tolist()),
+        values=tuple(v.tolist()),
         value_type=defaults.value_type,
-        instrument=str(item.get("measurement type") or "ecosis.org"),
+        instrument=str(_field(item, "Instrument Model", "instrumentation", "measurement type") or "ecosis.org"),
         source_file=f"https://ecosis.org/package/{item_id}" if item_id else "https://ecosis.org",
     )
     return sample, spectrum

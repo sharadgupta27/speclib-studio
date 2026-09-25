@@ -11,7 +11,7 @@ from qgis.core import Qgis, QgsMessageLog, QgsTask
 
 from ..core import ecosis_client
 from ..core.importers import ImportDefaults, ImportResult, import_file
-from ..core.models import Sample, Spectrum
+from ..core.models import Sample, SensorProfile, Spectrum
 from ..core.similarity import RankedMatch, rank_library
 
 LOG_TAG = "Spectral Manager"
@@ -58,19 +58,28 @@ class RankLibraryTask(QgsTask):
         pairs: list[tuple[Sample, Spectrum]],
         metric: str = "spectral_angle_deg",
         top_n: int | None = 25,
+        sensor: SensorProfile | None = None,
     ):
         super().__init__("Ranking library against query spectrum", QgsTask.Flag.CanCancel)
         self._query_w = query_w
         self._query_v = query_v
         self._pairs = pairs
-        self._metric = metric
         self._top_n = top_n
+        self.metric = metric
+        self.sensor = sensor
         self.ranked: list[RankedMatch] = []
+        self.error: str | None = None
 
     def run(self) -> bool:
         if self.isCanceled():
             return False
-        self.ranked = rank_library(self._query_w, self._query_v, self._pairs, self._metric, self._top_n)
+        try:
+            self.ranked = rank_library(
+                self._query_w, self._query_v, self._pairs, self.metric, self._top_n, sensor=self.sensor
+            )
+        except Exception as exc:  # noqa: BLE001 - surfaced to the user via self.error
+            self.error = str(exc)
+            return False
         return True
 
     def finished(self, result: bool) -> None:

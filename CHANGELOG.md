@@ -1,5 +1,91 @@
 # Changelog
 
+## 1.4.0
+
+Bug-fix and usability release, driven by running the plugin inside QGIS 4
+against real data: OSSL soil spectra (KSSL, LUCAS, ICRAF-ISRIC), EcoSIS leaf
+and canopy spectra, and a Sentinel-2 L2A scene of irrigated fields and bare
+soil in California's Central Valley.
+
+### Fixed — results
+
+- **Pixel picking read the wrong pixel** whenever the project CRS differed
+  from the raster's (e.g. a UTM Sentinel-2 scene in a Web-Mercator project):
+  the click is now transformed from the canvas CRS to the raster CRS.
+- **Integer-coded rasters** (Sentinel-2/Landsat digital numbers without GDAL
+  scale metadata) were compared with 0-1 library reflectance as-is; they are
+  now rescaled (÷10000 or ÷100, noted on the spectrum).
+- **Wavelengths in GDAL band metadata** (`CENTRAL_WAVELENGTH_UM`/`FWHM_UM`,
+  ENVI `wavelength`) were ignored, so every such raster needed a sensor.
+- **Sensor bandpass resampling** weighted source samples without regard to
+  their spacing, biasing bands on irregular or gappy grids; it now integrates
+  the Gaussian response on a dense grid, and treats masked (NaN) bands
+  correctly.
+- **Similarity ranking** compared a 10-band pixel at 16 interpolated points;
+  it now compares at the coarser spectrum's own bands, and for a known sensor
+  convolves library spectra to that sensor first. The metric can now be
+  chosen (it was fixed to SAM).
+- **ML export "Resample to *sensor*"** only interpolated at band centres; it
+  now truly simulates the sensor (band-response convolution).
+- **Sentinel-2 "L2A" profile had 13 bands** (L2A has 12 — no B10); both L1C
+  (13) and L2A (12) are now built in, plus Landsat 8/9 surface reflectance
+  (7). EMIT, EnMAP and PRISMA grids now have their published band counts
+  (285, 224, 239).
+- **EcoSIS** spectra labelled "Percent" but stored as fractions were divided
+  by 100 again; units are now decided from the data. Case variants of field
+  names (`Latin genus`/`Latin Genus`) are recognised.
+- **Savitzky-Golay smoothing spread each missing band across the whole
+  window** (6 NaN bands became 66 on real OSSL spectra); gaps now stay put.
+  Area normalization no longer fails on spectra with masked bands.
+
+### Fixed — imports
+
+- Standard **ENVI spectral libraries** (`samples` = wavelengths, `bands` = 1,
+  as written by ENVI and the `spectral` package) were rejected outright.
+- Files with **descending or duplicated wavelengths** (most ECOSTRESS files,
+  many exports) failed — or, for ECOSTRESS, aborted the whole archive import.
+- `wavelength units = Unknown` (ENVI) and "Wavelength (nanometers)"
+  (ECOSTRESS, read as micrometres) are handled; micrometres and percent
+  reflectance are auto-detected, with a note in the import report.
+- Sample-type mapping read "pumice" as snow/ice; the USGS tab offered
+  "Rocks" and "Mixtures" chapters splib07 doesn't have.
+- Re-importing a sample code dropped genuine repeat measurements; now an
+  identical spectrum is skipped and a new one is kept as a repeat.
+- Cancelling the Import dialog didn't stop the import — its results were
+  added anyway.
+
+### Fixed — interface
+
+- After an import the table showed the target library while the list still
+  highlighted another one.
+- "Switch store" left the pixel tool armed against a closed store.
+- Ctrl+A with a filter active acted on hidden rows too.
+- Choosing a normalization method passed the menu's `checked` flag instead.
+- Invalid sensor-table cells raised an unhandled exception.
+- The spectrum count loaded every spectrum's data; the plot forced
+  `matplotlib.use()` on the whole QGIS session; linking matched NULL keys
+  and missed `101.0` vs `101`; selected-row and quality colours were
+  unreadable in dark mode.
+
+### Easier to use
+
+- One toolbar with five grouped buttons (Import ▾, Pick pixel, Map ▾,
+  Export…, Tools ▾) replaces two rows of nine buttons; a header names the
+  open store and its counts; a hint line says what to do next.
+- Pick pixel uses the raster under the click (no need to select it first),
+  recognises Sentinel-2/Landsat stacks from their band count, and remembers
+  the choice per layer. "Search all libraries" compares against everything.
+- Import: drag-and-drop, units detected automatically, create a target
+  library from inside any import dialog, one summary with per-file details.
+- The link wizard pre-selects the key field that matches the most samples.
+- Sensor profiles opens read-only as a picker (filtered to matching band
+  counts) and as an editor only from Tools.
+- Removed: the stat tiles, the separate sample-type filter panel (now next
+  to the table's search), the table's duplicate "Add sample locations to
+  map", the always-visible quick-start button (shown only for an empty
+  store; also under Import ▾), per-tab library pickers in External
+  libraries, and the two chained smoothing prompts (now one dialog).
+
 ## 1.3.0
 
 Visual redesign — the plugin previously only styled the dock itself, so

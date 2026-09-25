@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import numpy as np
@@ -106,6 +107,16 @@ def _unpack_floats(blob: bytes) -> tuple[float, ...]:
 
 def _is_geopackage_path(path: str) -> bool:
     return os.path.splitext(path)[1].lower() == ".gpkg"
+
+
+@dataclass
+class BulkAddReport:
+    """What :meth:`SpectralLibraryStore.add_pairs` did with each pair."""
+
+    new_samples: int = 0
+    new_spectra: int = 0
+    repeat_measurements: int = 0  # spectra attached to an already-existing sample code
+    duplicates_skipped: list[str] = field(default_factory=list)  # sample codes whose identical spectrum was already stored
 
 
 class SpectralLibraryStore:
@@ -220,6 +231,9 @@ class SpectralLibraryStore:
     def delete_library(self, library_id: int) -> None:
         with self._conn:
             self._conn.execute("DELETE FROM libraries WHERE id = ?", (library_id,))
+
+    def count_spectra(self) -> int:
+        return int(self._conn.execute("SELECT COUNT(*) FROM spectra").fetchone()[0])
 
     def library_sample_counts(self) -> dict[int, int]:
         rows = self._conn.execute(
@@ -348,28 +362,34 @@ class SpectralLibraryStore:
     # -- spectra --------------------------------------------------------
     def add_spectrum(self, spectrum: Spectrum) -> Spectrum:
         with self._conn:
-            cur = self._conn.execute(
-                "INSERT INTO spectra (sample_id, instrument, illumination, value_type, measured_at, "
-                "view_zenith_deg, view_azimuth_deg, sun_zenith_deg, snr, quality_flag, source_file, "
-                "n_bands, wavelengths_nm, values_blob) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    spectrum.sample_id,
-                    spectrum.instrument,
-                    spectrum.illumination,
-                    spectrum.value_type,
-                    spectrum.measured_at,
-                    spectrum.view_zenith_deg,
-                    spectrum.view_azimuth_deg,
-                    spectrum.sun_zenith_deg,
-                    spectrum.snr,
-                    spectrum.quality_flag,
-                    spectrum.source_file,
-                    spectrum.n_bands,
-                    _pack_floats(spectrum.wavelengths_nm),
-                    _pack_floats(spectrum.values),
-                ),
-            )
-        return self.get_spectrum(cur.lastrowid)
+            spectrum_id = self._insert_spectrum(spectrum)
+        return self.get_spectrum(spectrum_id)
+
+    def _insert_spectrum(self, spectrum: Spectrum) -> int:
+        """INSERT without committing — callers own the transaction."""
+
+        cur = self._conn.execute(
+            "INSERT INTO spectra (sample_id, instrument, illumination, value_type, measured_at, "
+            "view_zenith_deg, view_azimuth_deg, sun_zenith_deg, snr, quality_flag, source_file, "
+            "n_bands, wavelengths_nm, values_blob) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                spectrum.sample_id,
+                spectrum.instrument,
+                spectrum.illumination,
+                spectrum.value_type,
+                spectrum.measured_at,
+                spectrum.view_zenith_deg,
+                spectrum.view_azimuth_deg,
+                spectrum.sun_zenith_deg,
+                spectrum.snr,
+                spectrum.quality_flag,
+                spectrum.source_file,
+                spectrum.n_bands,
+                _pack_floats(spectrum.wavelengths_nm),
+                _pack_floats(spectrum.values),
+            ),
+        )
+        return cur.lastrowid
 
     def get_spectrum(self, spectrum_id: int) -> Spectrum:
         row = self._conn.execute("SELECT * FROM spectra WHERE id = ?", (spectrum_id,)).fetchone()
@@ -395,6 +415,92 @@ class SpectralLibraryStore:
     def delete_spectrum(self, spectrum_id: int) -> None:
         with self._conn:
             self._conn.execute("DELETE FROM spectra WHERE id = ?", (spectrum_id,))
+
+    def delete_spectra(self, spectrum_ids: list[int], *, drop_empty_samples: bool = True) -> int:
+        """Deletes many spectra in one transaction; by default also removes
+        samples left with no spectrum at all (otherwise they linger as
+        invisible rows that still count towards the library's size and
+        block re-importing that sample code with fresh metadata)."""
+
+        ids = list(spectrum_ids)
+        if not ids:
+            return 0
+        with self._conn:
+            placeholders = ",".join("?" * len(ids))
+            sample_ids = [
+                r[0] for r in self._conn.execute(
+                    f"SELECT DISTINCT sample_id FROM spectra WHERE id IN ({placeholders})", ids
+                )
+            ]
+            self._conn.execute(f"DELETE FROM spectra WHERE id IN ({placeholders})", ids)
+            if drop_empty_samples and sample_ids:
+                sp = ",".join("?" * len(sample_ids))
+                self._conn.execute(
+                    f"DELETE FROM samples WHERE id IN ({sp}) "
+                    "AND NOT EXISTS (SELECT 1 FROM spectra WHERE spectra.sample_id = samples.id)",
+                    sample_ids,
+                )
+        return len(ids)
+
+    def add_spectra(self, spectra: list[Spectrum]) -> int:
+        """Inserts many spectra (each with ``sample_id`` set) in one
+        transaction — orders of magnitude faster than one commit per row
+        for the thousands of spectra a processing batch can create."""
+
+        with self._conn:
+            for spectrum in spectra:
+                self._insert_spectrum(spectrum)
+        return len(spectra)
+
+    def add_pairs(self, pairs, library_id: int) -> BulkAddReport:
+        """Persists unpersisted ``(Sample, Spectrum)`` pairs (as produced by
+        every importer) into ``library_id``, in a single transaction.
+
+        A sample code already present in the library is not an error: its
+        spectrum is attached to the existing sample as a repeat measurement
+        (the one-sample-to-many-spectra model), unless an identical spectrum
+        — same wavelengths and values — is already stored for it, in which
+        case it is skipped. Re-importing the same file is therefore a no-op,
+        while a genuinely new measurement of a known sample is kept."""
+
+        report = BulkAddReport()
+        with self._conn:
+            existing = {
+                r["sample_code"]: r["id"]
+                for r in self._conn.execute(
+                    "SELECT id, sample_code FROM samples WHERE library_id = ?", (library_id,)
+                )
+            }
+            for sample, spectrum in pairs:
+                sample_id = existing.get(sample.sample_code)
+                if sample_id is None:
+                    sample.library_id = library_id
+                    cur = self._conn.execute(
+                        "INSERT INTO samples (library_id, sample_code, sample_type, collected_at, longitude, "
+                        "latitude, layer_id, feature_fid, notes, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            library_id, sample.sample_code, sample.sample_type, sample.collected_at,
+                            sample.longitude, sample.latitude, sample.layer_id, sample.feature_fid,
+                            sample.notes, json.dumps(sample.metadata),
+                        ),
+                    )
+                    sample_id = cur.lastrowid
+                    existing[sample.sample_code] = sample_id
+                    report.new_samples += 1
+                else:
+                    duplicate = self._conn.execute(
+                        "SELECT 1 FROM spectra WHERE sample_id = ? AND n_bands = ? AND wavelengths_nm = ? "
+                        "AND values_blob = ? LIMIT 1",
+                        (sample_id, spectrum.n_bands, _pack_floats(spectrum.wavelengths_nm), _pack_floats(spectrum.values)),
+                    ).fetchone()
+                    if duplicate is not None:
+                        report.duplicates_skipped.append(sample.sample_code)
+                        continue
+                    report.repeat_measurements += 1
+                spectrum.sample_id = sample_id
+                self._insert_spectrum(spectrum)
+                report.new_spectra += 1
+        return report
 
     def library_pairs(self, library_id: int) -> list[tuple[Sample, Spectrum]]:
         """All ``(sample, spectrum)`` pairs in a library — the shape

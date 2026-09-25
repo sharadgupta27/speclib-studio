@@ -30,19 +30,23 @@ class LibraryResampleDialog(QDialog):
         self, libraries: list[Library], store: SpectralLibraryStore, source_library_id: int | None = None, parent=None
     ):
         super().__init__(parent)
-        self.setWindowTitle("Resample library to another library's grid")
+        self.setWindowTitle("Resample a library onto another library's wavelengths")
         theme.apply_stylesheet(self)
-        self.resize(480, 320)
+        self.resize(520, 360)
         self._store = store
         self._libraries = libraries
+        self.created_library_id: int | None = None  # where the results went, for the dock to select
 
         layout = QVBoxLayout(self)
-        layout.addWidget(
-            QLabel(
-                "Every spectrum in the source library is linearly interpolated onto the "
-                "target's wavelength grid and saved as new spectra — the originals are untouched."
-            )
+        intro = QLabel(
+            "Linearly interpolates every spectrum of the <b>source</b> library onto the wavelengths of one "
+            "reference spectrum from the <b>target</b> library, so libraries measured on different "
+            "instruments line up band-for-band. The originals are never changed.<br><i>To simulate a "
+            "sensor's bands (e.g. Sentinel-2) instead, select spectra and use right-click ▸ Process ▸ "
+            "Resample to a sensor's bands.</i>"
         )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
 
         form = QFormLayout()
         self.source_combo = QComboBox()
@@ -52,12 +56,14 @@ class LibraryResampleDialog(QDialog):
             idx = self.source_combo.findData(source_library_id)
             if idx >= 0:
                 self.source_combo.setCurrentIndex(idx)
+        self.source_combo.currentIndexChanged.connect(self._suggest_name)
         form.addRow("Source library", self.source_combo)
 
         self.target_library_combo = QComboBox()
         for lib in libraries:
             self.target_library_combo.addItem(lib.name, lib.id)
         self.target_library_combo.currentIndexChanged.connect(self._reload_target_spectra)
+        self.target_library_combo.currentIndexChanged.connect(self._suggest_name)
         form.addRow("Target library", self.target_library_combo)
 
         self.target_spectrum_combo = QComboBox()
@@ -88,6 +94,15 @@ class LibraryResampleDialog(QDialog):
         layout.addWidget(self.button_box)
 
         self._reload_target_spectra()
+        self._suggest_name()
+
+    def _suggest_name(self, *_args) -> None:
+        existing = {lib.name for lib in self._libraries}
+        base = f"{self.source_combo.currentText()} on {self.target_library_combo.currentText()} grid"
+        name, n = base, 2
+        while name in existing:
+            name, n = f"{base} ({n})", n + 1
+        self.new_library_name_edit.setText(name)
 
     def _reload_target_spectra(self) -> None:
         self.target_spectrum_combo.clear()
@@ -133,37 +148,34 @@ class LibraryResampleDialog(QDialog):
                 self.status_label.setText(f"A library named {name!r} already exists.")
                 return
 
-            saved, skipped = 0, 0
-            for sample, new_spectrum in resampled:
-                new_sample = Sample(
-                    id=None,
-                    library_id=new_library.id,
-                    sample_code=sample.sample_code,
-                    sample_type=sample.sample_type,
-                    collected_at=sample.collected_at,
-                    longitude=sample.longitude,
-                    latitude=sample.latitude,
-                    layer_id=sample.layer_id,
-                    feature_fid=sample.feature_fid,
-                    notes=sample.notes,
-                    metadata=dict(sample.metadata),
+            copies = [
+                (
+                    Sample(
+                        id=None,
+                        library_id=new_library.id,
+                        sample_code=sample.sample_code,
+                        sample_type=sample.sample_type,
+                        collected_at=sample.collected_at,
+                        longitude=sample.longitude,
+                        latitude=sample.latitude,
+                        layer_id=sample.layer_id,
+                        feature_fid=sample.feature_fid,
+                        notes=sample.notes,
+                        metadata=dict(sample.metadata),
+                    ),
+                    new_spectrum,
                 )
-                try:
-                    saved_sample = self._store.add_sample(new_sample)
-                except sqlite3.IntegrityError:
-                    skipped += 1
-                    continue
-                new_spectrum.sample_id = saved_sample.id
-                self._store.add_spectrum(new_spectrum)
-                saved += 1
-            message = f"Resampled {saved} spectrum/spectra into new library {name!r}."
-            if skipped:
-                message += f" ({skipped} skipped: duplicate sample code)"
+                for sample, new_spectrum in resampled
+            ]
+            report = self._store.add_pairs(copies, new_library.id)
+            message = f"Resampled {report.new_spectra} spectra into the new library “{name}”."
+            self.created_library_id = new_library.id
         else:
             for sample, new_spectrum in resampled:
                 new_spectrum.sample_id = sample.id
-                self._store.add_spectrum(new_spectrum)
-            message = f"Added {len(resampled)} resampled spectrum/spectra to the source library."
+            self._store.add_spectra([sp for _, sp in resampled])
+            message = f"Added {len(resampled)} resampled spectra to “{self.source_combo.currentText()}”."
+            self.created_library_id = source_id
 
         QMessageBox.information(self, "Resample complete", message)
         self.accept()

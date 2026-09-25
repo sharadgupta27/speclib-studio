@@ -1,0 +1,10 @@
+numpy>=1.23
+scipy>=1.9
+pandas>=1.5
+matplotlib>=3.5
+
+# Optional — only needed to import local JHU/ASTER/ECOSTRESS or USGS SP07
+# archives (core/external_libraries.py); checked lazily, not required for
+# the rest of the plugin. pyarrow is likewise optional, for Parquet export.
+# spectral>=0.23
+# pyarrow>=10.0

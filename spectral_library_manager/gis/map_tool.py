@@ -15,7 +15,8 @@ from qgis.PyQt.QtCore import Qt
 
 class PixelPickMapTool(QgsMapToolEmitPoint):
     """Emits ``point`` (in the canvas's map CRS) via ``on_pick`` on every
-    left-click, and restores the canvas cursor to a crosshair while active."""
+    left-click, and shows a crosshair cursor while active. QGIS's own
+    ``deactivated`` signal tells the dock when another tool takes over."""
 
     def __init__(self, canvas: QgsMapCanvas, on_pick: Callable[["object"], None]):
         super().__init__(canvas)
@@ -24,8 +25,5 @@ class PixelPickMapTool(QgsMapToolEmitPoint):
         self.canvasClicked.connect(self._handle_click)
 
     def _handle_click(self, point, button) -> None:
-        self._on_pick(point)
-
-    def deactivate(self) -> None:
-        super().deactivate()
-        self.deactivated.emit()
+        if button == Qt.MouseButton.LeftButton:
+            self._on_pick(point)

@@ -56,6 +56,7 @@ QPushButton#DangerButton {
 QPushButton#DangerButton:hover {
     background-color: #ffebee;
     border-color: #ef9a9a;
+    color: #b71c1c;
 }
 
 QPushButton#FlatIconButton {
@@ -84,22 +85,77 @@ QLabel#PanelHeaderSubtitle {
     font-size: 8pt;
 }
 
-/* ---- stat tiles --------------------------------------------------------*/
-QFrame#StatTile {
+/* ---- dock header bar + toolbar ------------------------------------------*/
+QFrame#HeaderBar {
     border: 1px solid palette(mid);
-    border-radius: 10px;
+    border-left: 4px solid #00695c;
+    border-radius: 8px;
     background-color: palette(base);
 }
-QFrame#StatTile:hover {
-    border-color: #26a69a;
-}
-QLabel#StatTileValue {
+QLabel#HeaderStoreName {
+    font-weight: 700;
+    font-size: 10pt;
     color: palette(text);
 }
-QLabel#StatTileTitle {
+QLabel#HeaderCounts {
     color: palette(dark);
     font-size: 8.5pt;
+}
+
+QToolButton#ToolbarButton {
+    background-color: palette(button);
+    border: 1px solid palette(mid);
+    border-radius: 6px;
+    padding: 5px 10px;
+    min-height: 18px;
+}
+QToolButton#ToolbarButton:hover {
+    background-color: palette(light);
+    border-color: #26a69a;
+}
+QToolButton#ToolbarButton:pressed, QToolButton#ToolbarButton:open {
+    background-color: palette(midlight);
+}
+QToolButton#ToolbarButton:checked {
+    background-color: #b2dfdb;
+    border: 1px solid #00695c;
+    color: #00332c;
     font-weight: 600;
+}
+QToolButton#ToolbarButton::menu-indicator {
+    subcontrol-origin: padding;
+    subcontrol-position: right center;
+    right: 4px;
+}
+QToolButton#ToolbarButton[popupMode="2"] {
+    padding-right: 20px;
+}
+
+/* A one-line, context-sensitive "what can I do now" hint under the toolbar. */
+QLabel#HintBar {
+    background-color: rgba(38, 165, 154, 0.10);
+    border-left: 3px solid #26a69a;
+    border-radius: 4px;
+    padding: 5px 8px;
+    color: palette(text);
+}
+QLabel#FieldHint {
+    color: palette(dark);
+    font-size: 8pt;
+}
+
+QGroupBox {
+    border: 1px solid palette(mid);
+    border-radius: 8px;
+    margin-top: 12px;
+    padding: 10px 8px 6px 8px;
+    font-weight: 600;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 4px;
+    color: #00897b;
 }
 
 /* ---- empty state -------------------------------------------------------*/
@@ -153,7 +209,7 @@ QTableWidget::item {
 }
 QTableWidget::item:selected {
     background-color: #b2dfdb;
-    color: palette(text);
+    color: #00332c;
 }
 
 QHeaderView::section {

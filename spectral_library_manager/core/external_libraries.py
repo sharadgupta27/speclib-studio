@@ -31,9 +31,13 @@ notes), imported lazily only when one of these two functions is called.
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 import uuid
 
+import numpy as np
+
+from .cleaning import sort_and_deduplicate, to_fraction_if_percent
 from .importers import ImportDefaults
 from .models import ImportResult, Sample, Spectrum
 
@@ -43,11 +47,13 @@ ECOSTRESS_CATEGORIES = (
     "water", "manmade", "meteorites", "lunar",
 )
 
-# Chapter-name substrings as used in USGS splib07's ASCIIdata directory tree
-# (e.g. "ChapterS_SoilsAndMixtures", "ChapterV_Vegetation").
+# The seven chapters of USGS splib07, as substrings of its ASCIIdata
+# directory names (e.g. "ChapterS_SoilsAndMixtures", "ChapterV_Vegetation").
+# splib07 has no separate "Rocks" or "Mixtures" chapter: rocks are filed
+# under Minerals, mixtures under SoilsAndMixtures.
 USGS_CHAPTER_HINTS = (
     "ArtificialMaterials", "Coatings", "Liquids", "Minerals",
-    "OrganicCompounds", "Rocks", "SoilsAndMixtures", "Vegetation", "Mixtures",
+    "OrganicCompounds", "SoilsAndMixtures", "Vegetation",
 )
 
 
@@ -68,32 +74,78 @@ def _require_spectral_database():
     return spectral_db
 
 
+# Checked in order against whole words of each hint, most specific first.
+# Whole-word matching matters: a substring test reads "pumice" (a rock) or
+# "lattice" as "ice".
+_SAMPLE_TYPE_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("vegetation", ("vegetation", "nonphotosyntheticvegetation", "npv", "leaf", "leaves", "bark", "lichen",
+                    "moss", "grass", "tree", "shrub", "litter")),
+    ("soil", ("soil", "soils", "soilsandmixtures", "alfisol", "aridisol", "entisol", "inceptisol", "mollisol",
+              "oxisol", "spodosol", "ultisol", "vertisol", "histosol")),
+    ("water", ("water", "liquid", "liquids", "seawater")),
+    ("snow_ice", ("snow", "ice", "frost")),
+    ("mineral", ("mineral", "minerals")),
+    ("rock", ("rock", "rocks", "igneous", "sedimentary", "metamorphic")),
+    ("urban", ("manmade", "artificial", "artificialmaterials", "urban", "coating", "coatings", "construction")),
+)
+
+
 def _map_sample_type(*hints: str) -> str:
-    text = " ".join(h for h in hints if h).lower()
-    if "veget" in text:
-        return "vegetation"
-    if "soil" in text:
-        return "soil"
-    if "water" in text or "liquid" in text:
-        return "water"
-    if "snow" in text or "ice" in text:
-        return "snow_ice"
-    if "mineral" in text:
-        return "mineral"
-    if "rock" in text:
-        return "rock"
-    if "manmade" in text or "artificial" in text or "urban" in text or "coating" in text:
-        return "urban"
+    """Maps free-text library metadata onto :data:`models.SAMPLE_TYPES`.
+    Hints are tried in the order given (the library's own ``Type`` field
+    first), so a primary category always wins over incidental words in
+    the class/subclass/description."""
+
+    for hint in hints:
+        words = set(re.findall(r"[a-z]+", (hint or "").lower()))
+        if not words:
+            continue
+        for sample_type, keywords in _SAMPLE_TYPE_RULES:
+            if words.intersection(keywords):
+                return sample_type
     return "other"
 
 
-def _wavelength_scale_from_unit(unit: str | None) -> float:
+def _normalized_category(text: str | None) -> str:
+    """``"Non photosynthetic vegetation"`` -> ``"nonphotosyntheticvegetation"``,
+    so a category checkbox matches however the archive spells it."""
+
+    return re.sub(r"[^a-z]", "", (text or "").lower())
+
+
+def _wavelength_scale_from_unit(unit: str | None, wavelengths=None) -> float:
+    """Nanometres if the unit string says so, micrometres if it says so;
+    otherwise inferred from the values (these archives are conventionally
+    in micrometres, which is also what the value test finds)."""
+
     u = (unit or "").strip().lower()
-    if u.startswith("nanometer") or u in ("nm",):
+    if "nanomet" in u or re.search(r"\bnm\b", u):
         return 1.0
-    # ASTER/ECOSTRESS/USGS ASCII spectra are conventionally in micrometers;
-    # this is the safe default when the unit string is missing/unrecognized.
+    if "micro" in u or re.search(r"\b(um|µm)\b", u):
+        return 1000.0
+    if wavelengths is not None:
+        w = np.asarray(wavelengths, dtype=np.float64)
+        w = w[np.isfinite(w)]
+        if w.size and w.max() > 30.0:
+            return 1.0
     return 1000.0
+
+
+def _clean_arrays(name: str, wavelengths_nm, values, value_type: str, warnings: list[str]):
+    """Sort/de-duplicate and percent-normalize one archive record; returns
+    ``None`` (after recording why) if fewer than 2 finite points remain."""
+
+    w, v, notes = sort_and_deduplicate(wavelengths_nm, values)
+    v, percent_note = to_fraction_if_percent(v, value_type)
+    finite = np.isfinite(v)
+    w, v = w[finite], v[finite]
+    if w.size < 2:
+        warnings.append(f"{name}: fewer than 2 valid data points, skipped")
+        return None
+    if percent_note:
+        notes.append(percent_note)
+    warnings.extend(f"{name}: {n}" for n in notes if "sorted" not in n)  # sorting is routine for these archives
+    return w, v
 
 
 def import_jhu_aster_ecostress_directory(
@@ -122,49 +174,46 @@ def import_jhu_aster_ecostress_directory(
             "FROM Spectra JOIN Samples ON Samples.SampleID = Spectra.SampleID"
         ).fetchall()
 
-        categories_lower = {c.lower() for c in categories} if categories else None
+        categories_norm = {_normalized_category(c) for c in categories} if categories else None
         samples: list[Sample] = []
         spectra: list[Spectrum] = []
         warnings: list[str] = []
 
         for spectrum_id, name, type_, class_, subclass, origin, instrument, x_unit, y_unit in rows:
-            if categories_lower and (type_ or "").lower() not in categories_lower:
+            if categories_norm and _normalized_category(type_) not in categories_norm:
                 continue
             try:
                 x, y = db.get_spectrum(spectrum_id)
+                scale = _wavelength_scale_from_unit(x_unit, x)
+                cleaned = _clean_arrays(
+                    name, [float(v) * scale for v in x], [float(v) for v in y], defaults.value_type, warnings
+                )
+                if cleaned is None:
+                    continue
+                wavelengths, values = cleaned
+                sample = Sample(
+                    id=None,
+                    library_id=defaults.library_id,
+                    sample_code=f"{name} [{spectrum_id}]",
+                    sample_type=_map_sample_type(type_, class_, subclass),
+                    notes=" / ".join(p for p in (type_, class_, subclass) if p),
+                    metadata={
+                        "source": "JHU/ASTER/ECOSTRESS", "origin": origin or "",
+                        "type": type_ or "", "class": class_ or "", "subclass": subclass or "",
+                    },
+                )
+                spectrum = Spectrum(
+                    id=None,
+                    sample_id=None,
+                    wavelengths_nm=tuple(wavelengths.tolist()),
+                    values=tuple(values.tolist()),
+                    value_type=defaults.value_type,
+                    instrument=instrument or "",
+                    source_file=os.path.basename(os.path.normpath(data_dir)),
+                )
             except Exception as exc:  # noqa: BLE001 - one bad record must not abort the batch
                 warnings.append(f"{name}: {exc}")
                 continue
-            if len(x) < 2:
-                warnings.append(f"{name}: fewer than 2 data points, skipped")
-                continue
-
-            scale = _wavelength_scale_from_unit(x_unit)
-            wavelengths = tuple(float(v) * scale for v in x)
-            values = [float(v) for v in y]
-            if "percent" in (y_unit or "").lower():
-                values = [v / 100.0 for v in values]
-
-            sample = Sample(
-                id=None,
-                library_id=defaults.library_id,
-                sample_code=f"{name} [{spectrum_id}]",
-                sample_type=_map_sample_type(type_, class_, subclass),
-                notes=" / ".join(p for p in (type_, class_, subclass) if p),
-                metadata={
-                    "source": "JHU/ASTER/ECOSTRESS", "origin": origin or "",
-                    "type": type_ or "", "class": class_ or "", "subclass": subclass or "",
-                },
-            )
-            spectrum = Spectrum(
-                id=None,
-                sample_id=None,
-                wavelengths_nm=wavelengths,
-                values=tuple(values),
-                value_type=defaults.value_type,
-                instrument=instrument or "",
-                source_file=os.path.basename(os.path.normpath(data_dir)),
-            )
             samples.append(sample)
             spectra.append(spectrum)
         return ImportResult(samples=samples, spectra=spectra, warnings=warnings)
@@ -216,38 +265,43 @@ def import_usgs_splib07_directory(
                 continue
             try:
                 x, y = db.get_spectrum(sample_id)
-            except Exception as exc:  # noqa: BLE001
+                scale = _wavelength_scale_from_unit(unit, x)
+                # USGS marks deleted/unmeasured channels with a large negative
+                # sentinel (about -1.23e34); anything below -1 is not a real
+                # reflectance and is dropped.
+                valid = [(float(xi) * scale, float(yi)) for xi, yi in zip(x, y) if yi > -1.0]
+                if len(valid) < 2:
+                    warnings.append(f"{description}: fewer than 2 valid (non-deleted) data points, skipped")
+                    continue
+                cleaned = _clean_arrays(
+                    description, [p[0] for p in valid], [p[1] for p in valid], defaults.value_type, warnings
+                )
+                if cleaned is None:
+                    continue
+                wavelengths, values = cleaned
+                sample = Sample(
+                    id=None,
+                    library_id=defaults.library_id,
+                    sample_code=f"{description} [{sample_id}]",
+                    sample_type=_map_sample_type(chapter),
+                    notes=chapter or "",
+                    metadata={
+                        "source": "USGS SP07", "chapter": chapter or "",
+                        "libname": libname or "", "spectrometer": spectrometer or "",
+                    },
+                )
+                spectrum = Spectrum(
+                    id=None,
+                    sample_id=None,
+                    wavelengths_nm=tuple(wavelengths.tolist()),
+                    values=tuple(values.tolist()),
+                    value_type=defaults.value_type,
+                    instrument=spectrometer or "",
+                    source_file=os.path.basename(os.path.normpath(data_dir)),
+                )
+            except Exception as exc:  # noqa: BLE001 - one bad record must not abort the batch
                 warnings.append(f"{description}: {exc}")
                 continue
-
-            scale = _wavelength_scale_from_unit(unit)
-            valid = [(float(xi) * scale, float(yi)) for xi, yi in zip(x, y) if yi > -1.0]
-            if len(valid) < 2:
-                warnings.append(f"{description}: fewer than 2 valid (non-deleted) data points, skipped")
-                continue
-            valid.sort(key=lambda p: p[0])
-            wavelengths, values = zip(*valid)
-
-            sample = Sample(
-                id=None,
-                library_id=defaults.library_id,
-                sample_code=f"{description} [{sample_id}]",
-                sample_type=_map_sample_type(chapter),
-                notes=chapter or "",
-                metadata={
-                    "source": "USGS SP07", "chapter": chapter or "",
-                    "libname": libname or "", "spectrometer": spectrometer or "",
-                },
-            )
-            spectrum = Spectrum(
-                id=None,
-                sample_id=None,
-                wavelengths_nm=wavelengths,
-                values=values,
-                value_type=defaults.value_type,
-                instrument=spectrometer or "",
-                source_file=os.path.basename(os.path.normpath(data_dir)),
-            )
             samples.append(sample)
             spectra.append(spectrum)
         return ImportResult(samples=samples, spectra=spectra, warnings=warnings)

@@ -57,24 +57,47 @@ class LinkPreview:
         return len(self.rows) - self.n_matched
 
 
+def normalize_key(raw, case_sensitive: bool = False) -> str | None:
+    """Canonical string form of a key-field value or sample code, so the
+    match survives the usual type/format mismatches: NULL is never a key
+    (PyQt5 returns a NULL ``QVariant`` whose ``str()`` is ``"NULL"``),
+    whole-number floats lose their ``.0`` (a shapefile's ``101.0`` matches
+    sample ``101``), and surrounding whitespace is ignored."""
+
+    if raw is None:
+        return None
+    if hasattr(raw, "isNull") and raw.isNull():
+        return None
+    if isinstance(raw, float):
+        if raw != raw:  # NaN
+            return None
+        text = str(int(raw)) if raw.is_integer() else repr(raw)
+    else:
+        text = str(raw).strip()
+    if not text or text.upper() == "NULL":
+        return None
+    return text if case_sensitive else text.lower()
+
+
 def preview_links(
     samples: list[Sample], layer: QgsVectorLayer, key_field: str, case_sensitive: bool = False
 ) -> LinkPreview:
     """Matches each sample's ``sample_code`` against ``key_field`` values
-    across ``layer``'s features by exact string equality."""
+    across ``layer``'s features by (normalized) string equality — see
+    :func:`normalize_key`. If several features share a key, the first is
+    used."""
 
     value_to_fid: dict[str, int] = {}
     for feature in layer.getFeatures():
-        raw = feature[key_field]
-        if raw is None:
+        key = normalize_key(feature[key_field], case_sensitive)
+        if key is None:
             continue
-        key = str(raw) if case_sensitive else str(raw).lower()
         value_to_fid.setdefault(key, feature.id())
 
     rows = []
     for sample in samples:
-        key = sample.sample_code if case_sensitive else sample.sample_code.lower()
-        fid = value_to_fid.get(key)
+        key = normalize_key(sample.sample_code, case_sensitive)
+        fid = value_to_fid.get(key) if key is not None else None
         rows.append(
             LinkPreviewRow(
                 sample_code=sample.sample_code,
@@ -87,14 +110,16 @@ def preview_links(
 
 
 def feature_centroid_lonlat(layer: QgsVectorLayer, fid: int) -> tuple[float, float] | None:
-    """Reprojects a feature's centroid to EPSG:4326 (lon, lat), or ``None``
+    """Reprojects a point on the feature's surface to EPSG:4326 (lon, lat), or ``None``
     if the feature has no geometry."""
 
     feature = layer.getFeature(fid)
     geometry = feature.geometry()
-    if geometry is None or geometry.isEmpty():
+    if geometry is None or geometry.isNull() or geometry.isEmpty():
         return None
-    centroid = geometry.centroid().asPoint()
+    # pointOnSurface, not centroid: the centroid of a concave field polygon
+    # (L-shaped plot, crescent, multipart) can fall outside the field.
+    centroid = geometry.pointOnSurface().asPoint()
 
     wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
     if layer.crs() != wgs84:
@@ -119,11 +144,13 @@ def apply_links(
     for row in preview.rows:
         if row.matched_fid is None:
             continue
-        sample = store.link_sample_to_feature(row.sample_id, layer_id, row.matched_fid)
+        sample = store.get_sample(row.sample_id)
+        sample.layer_id = layer_id
+        sample.feature_fid = row.matched_fid
         if populate_location:
             lonlat = feature_centroid_lonlat(layer, row.matched_fid)
             if lonlat is not None:
                 sample.longitude, sample.latitude = lonlat
-                store.update_sample(sample)
+        store.update_sample(sample)
         n_linked += 1
     return n_linked

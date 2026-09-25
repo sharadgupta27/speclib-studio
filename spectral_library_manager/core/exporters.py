@@ -11,7 +11,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .models import Sample, Spectrum
+from .models import Sample, SensorProfile, Spectrum
+from .processing import resample_to_sensor
 
 
 def samples_to_geojson_dict(samples: list[Sample]) -> dict[str, Any]:
@@ -80,18 +81,28 @@ def balanced_sample(
 
 
 def build_ml_table(
-    pairs: list[tuple[Sample, Spectrum]], wavelengths_nm: np.ndarray | None = None
+    pairs: list[tuple[Sample, Spectrum]],
+    wavelengths_nm: np.ndarray | None = None,
+    sensor: SensorProfile | None = None,
 ) -> pd.DataFrame:
     """One row per (sample, spectrum), metadata columns plus one
-    reflectance/radiance column per wavelength (``b_<nm>``), all spectra
-    linearly resampled onto a common ``wavelengths_nm`` grid (defaults to
-    the first spectrum's own grid) so every row has the same feature
-    columns regardless of the source instrument's native sampling."""
+    reflectance/radiance column per wavelength (``b_<nm>``), so every row
+    has the same feature columns regardless of the source instrument.
+
+    - ``sensor`` given: every spectrum is convolved with the sensor's band
+      response functions (:func:`processing.resample_to_sensor`) — i.e. the
+      table holds what that sensor would have measured, the right input
+      for training a model to apply to that sensor's imagery.
+    - otherwise: spectra are linearly interpolated onto ``wavelengths_nm``
+      (default: the first spectrum's own grid). Values outside a
+      spectrum's measured range are NaN, never extrapolated."""
 
     if not pairs:
         raise ValueError("no (sample, spectrum) pairs to export")
 
-    if wavelengths_nm is None:
+    if sensor is not None:
+        wavelengths_nm = np.asarray(sorted(sensor.centers_nm), dtype=np.float64)
+    elif wavelengths_nm is None:
         wavelengths_nm = np.asarray(pairs[0][1].wavelengths_nm, dtype=np.float64)
     else:
         wavelengths_nm = np.asarray(wavelengths_nm, dtype=np.float64)
@@ -100,7 +111,10 @@ def build_ml_table(
     rows = []
     for sample, spectrum in pairs:
         w, v = spectrum.as_arrays()
-        v_grid = np.interp(wavelengths_nm, w, v, left=np.nan, right=np.nan)
+        if sensor is not None:
+            _centers, v_grid = resample_to_sensor(w, v, sensor)
+        else:
+            v_grid = np.interp(wavelengths_nm, w, v, left=np.nan, right=np.nan)
         row = {
             "sample_id": sample.id,
             "sample_code": sample.sample_code,

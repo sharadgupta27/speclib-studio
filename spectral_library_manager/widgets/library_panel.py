@@ -1,12 +1,11 @@
-"""Left panel: the list of spectral libraries (with sample counts) and a
-sample-type filter — the plan's "list of spectral libraries and sample
-groups"."""
+"""Left panel: the list of spectral libraries in the open store, with their
+sample counts, plus create/delete — and, while the store is still empty, a
+one-click way to add example soil & vegetation spectra."""
 
 from __future__ import annotations
 
 from qgis.PyQt.QtCore import Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QInputDialog,
@@ -19,10 +18,8 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from ..core.models import Library
 from . import theme
-from ..core.models import SAMPLE_TYPES, Library
-
-_ALL_TYPES = "All sample types"
 
 
 class LibraryPanel(QWidget):
@@ -30,7 +27,6 @@ class LibraryPanel(QWidget):
     newLibraryRequested = pyqtSignal(str, str)  # name, description
     deleteLibraryRequested = pyqtSignal(int)
     quickStartRequested = pyqtSignal()
-    sampleTypeFilterChanged = pyqtSignal(object)  # str sample_type, or None
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -56,66 +52,83 @@ class LibraryPanel(QWidget):
         self.list_widget.currentItemChanged.connect(self._on_current_changed)
         layout.addWidget(self.list_widget, stretch=1)
 
+        self.empty_hint = QLabel(
+            "This store has no libraries yet. Create one, import files "
+            "(they can go into a new library), or start with the examples:"
+        )
+        self.empty_hint.setObjectName("FieldHint")
+        self.empty_hint.setWordWrap(True)
+        layout.addWidget(self.empty_hint)
+        self.quick_start_button = QPushButton(theme.icon("leaf"), "Add example spectra")
+        self.quick_start_button.setToolTip(
+            "Adds a small library of synthetic, physically-plausible soil and vegetation spectra to explore with"
+        )
+        self.quick_start_button.clicked.connect(self.quickStartRequested.emit)
+        layout.addWidget(self.quick_start_button)
+
         buttons = QHBoxLayout()
         self.new_button = QPushButton(theme.icon("plus"), "New…")
         self.new_button.setToolTip("Create a new, empty library in this store")
-        self.delete_button = QPushButton(theme.icon("trash"), "Delete")
+        self.delete_button = QPushButton(theme.icon("trash"), "Delete…")
         self.delete_button.setObjectName("DangerButton")
-        self.delete_button.setToolTip("Delete the selected library and everything in it")
+        self.delete_button.setToolTip("Delete the selected library and every sample and spectrum in it")
         self.new_button.clicked.connect(self._prompt_new_library)
         self.delete_button.clicked.connect(self._prompt_delete_library)
         buttons.addWidget(self.new_button)
         buttons.addWidget(self.delete_button)
         layout.addLayout(buttons)
+        self._update_empty_state()
 
-        self.quick_start_button = QPushButton(theme.icon("leaf"), "Add soil & vegetation quick-start examples")
-        self.quick_start_button.setToolTip("Add a ready-made library of physically-plausible soil and vegetation spectra")
-        self.quick_start_button.clicked.connect(self.quickStartRequested.emit)
-        layout.addWidget(self.quick_start_button)
+    def refresh(self, libraries: list[Library], counts: dict[int, int], select_id: int | None = None) -> None:
+        """Repopulates the list, keeping (or moving to ``select_id``) the
+        selection. Emits :attr:`librarySelected` only if the selected
+        library actually changed."""
 
-        layout.addWidget(QLabel("Filter by sample type"))
-        self.type_filter = QComboBox()
-        self.type_filter.addItem(_ALL_TYPES)
-        for t in sorted(SAMPLE_TYPES):
-            self.type_filter.addItem(t.replace("_", " ").title(), t)
-        self.type_filter.currentIndexChanged.connect(self._on_filter_changed)
-        layout.addWidget(self.type_filter)
-
-    def refresh(self, libraries: list[Library], counts: dict[int, int]) -> None:
         previously_selected = self.selected_library_id()
+        wanted = select_id if select_id is not None else previously_selected
         self.list_widget.blockSignals(True)
         self.list_widget.clear()
         for library in libraries:
             n = counts.get(library.id, 0)
-            item = QListWidgetItem(f"{library.name}  ({n})")
+            item = QListWidgetItem(f"{library.name}\n{n} sample{'s' if n != 1 else ''}")
             item.setData(Qt.ItemDataRole.UserRole, library.id)
             item.setToolTip(library.description or library.name)
             self.list_widget.addItem(item)
-            if library.id == previously_selected:
+            if library.id == wanted:
                 self.list_widget.setCurrentItem(item)
-        self.list_widget.blockSignals(False)
         if self.list_widget.currentItem() is None and self.list_widget.count() > 0:
             self.list_widget.setCurrentRow(0)
+        self.list_widget.blockSignals(False)
+        self._update_empty_state()
+        if self.selected_library_id() != previously_selected:
+            self.librarySelected.emit(self.selected_library_id())
+
+    def select_library(self, library_id: int | None) -> None:
+        for i in range(self.list_widget.count()):
+            if self.list_widget.item(i).data(Qt.ItemDataRole.UserRole) == library_id:
+                self.list_widget.setCurrentRow(i)
+                return
 
     def selected_library_id(self) -> int | None:
         item = self.list_widget.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
 
-    def selected_sample_type(self) -> str | None:
-        return self.type_filter.currentData()
+    def selected_library_name(self) -> str:
+        item = self.list_widget.currentItem()
+        return item.text().split("\n")[0] if item is not None else ""
 
-    def set_enabled(self, enabled: bool) -> None:
-        self.setEnabled(enabled)
+    def _update_empty_state(self) -> None:
+        empty = self.list_widget.count() == 0
+        self.empty_hint.setVisible(empty)
+        self.quick_start_button.setVisible(empty)
+        self.delete_button.setEnabled(not empty)
 
     def _on_current_changed(self, current, _previous) -> None:
         library_id = current.data(Qt.ItemDataRole.UserRole) if current is not None else None
         self.librarySelected.emit(library_id)
 
-    def _on_filter_changed(self, _index: int) -> None:
-        self.sampleTypeFilterChanged.emit(self.type_filter.currentData())
-
     def _prompt_new_library(self) -> None:
-        name, ok = QInputDialog.getText(self, "New library", "Library name:")
+        name, ok = QInputDialog.getText(self, "New library", "Library name (e.g. field campaign or site):")
         if not ok or not name.strip():
             return
         description, _ok = QInputDialog.getText(self, "New library", "Description (optional):")
@@ -125,12 +138,13 @@ class LibraryPanel(QWidget):
         library_id = self.selected_library_id()
         if library_id is None:
             return
-        item = self.list_widget.currentItem()
+        name = self.selected_library_name()
         reply = QMessageBox.question(
             self,
             "Delete library",
-            f"Delete {item.text()!r} and every sample/spectrum it contains? This cannot be undone.",
+            f"Delete the library “{name}” and every sample and spectrum it contains?\n\nThis cannot be undone.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
             self.deleteLibraryRequested.emit(library_id)
