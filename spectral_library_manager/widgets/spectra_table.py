@@ -127,9 +127,12 @@ class SpectraTablePanel(QWidget):
             "Click to plot · Ctrl/Shift-click to compare several · right-click for processing, linking and export"
         )
         header_view = self.table.horizontalHeader()
-        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col in range(1, len(_COLUMNS)):
+        # Code and metadata columns fit their contents; the long
+        # instrument/processing text takes the remaining width.
+        for col in range(len(_COLUMNS)):
             header_view.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header_view.setMinimumSectionSize(40)
         self.table.verticalHeader().setVisible(False)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -193,6 +196,29 @@ class SpectraTablePanel(QWidget):
 
     def pair_count(self) -> int:
         return len(self._pairs)
+
+    def set_compact(self, compact: bool) -> None:
+        """Narrow dock: hide the long instrument and the linked columns."""
+
+        for col in (2, 6):
+            self.table.setColumnHidden(col, compact)
+
+    def select_spectrum(self, spectrum_id: int | None) -> bool:
+        """Selects (and scrolls to) the row of a stored spectrum, clearing
+        filters that would hide it. Returns False if it is not in the table."""
+
+        for view_row in range(self.table.rowCount()):
+            pair = self._row_pair(view_row)
+            if pair is None or pair[1].id != spectrum_id:
+                continue
+            if self.table.isRowHidden(view_row):
+                self.search_box.clear()
+                self.type_filter.setCurrentIndex(0)
+            self.table.clearSelection()
+            self.table.selectRow(view_row)
+            self.table.scrollToItem(self.table.item(view_row, 0))
+            return True
+        return False
 
     def selected_sample_type(self) -> str | None:
         return self.type_filter.currentData()

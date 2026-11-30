@@ -7,7 +7,13 @@ spectral_library_manager/
   core/         pure Python — no qgis/PyQt import. Unit tested with plain pytest.
     models.py       dataclasses: Library, Sample, Spectrum, SensorBand, SensorProfile, ...
     db.py           SpectralLibraryStore: the GeoPackage/SQLite-backed store (sqlite3, not OGR)
-    sensors.py      built-in sensor band profiles (Sentinel-2, Landsat 8/9, EnMAP, PRISMA, EMIT)
+    sensors.py      built-in sensor band profiles (Sentinel-2 + common stacks, Landsat TM/ETM+/OLI, MODIS,
+                    PlanetScope, MicaSense, DJI P4M, RGB camera, EnMAP, PRISMA, EMIT) + band-code lookup
+    raster_metadata.py  "any image format" decision rules, pure Python: band wavelengths (IMAGERY, ENVI,
+                    SENTINEL2, NetCDF dims, band names, sensor codes), alpha/bad-band exclusion, per-layer
+                    reflectance scaling (file metadata, ENVI factor, Landsat C2 / Sentinel-2 L2A product
+                    rules, offset verified against the data), per-band file scene grouping
+    indices.py      broadband spectral indices + a transparent sample-type suggestion
     importers.py    generic CSV/TSV, ENVI spectral library (both layouts), ASD text export
     cleaning.py     data-driven clean-up shared by all importers: sort/de-duplicate wavelengths,
                     micrometre and percent detection (each change reported as an import warning)
@@ -24,8 +30,11 @@ spectral_library_manager/
   gis/          QGIS-specific glue — imports qgis.core/qgis.gui.
     layers.py           sample locations -> a real QgsVectorLayer, styled by sample type
     linkage.py          sample-code <-> feature matching and persistence for the link wizard
-    pixel_extraction.py raster pixel -> Spectrum: canvas-CRS click reprojected to the raster, wavelengths
-                        from GDAL band metadata or a sensor profile, DN rescaled to reflectance
+    pixel_extraction.py describe_raster (GDAL/QGIS metadata -> core.raster_metadata.RasterDescription),
+                        analyse_layer (-> RasterSpectralSource: channels, wavelengths, scaling; assembles
+                        per-band scenes; raises NeedsBandWavelengths), extract_pixel (window read through
+                        QgsRasterDataProvider.block, any provider), RasterSettings saved as layer custom
+                        properties (travel with the .qgz project)
     map_tool.py          PixelPickMapTool: click-to-extract map tool
     tasks.py             QgsTask wrappers (import, ranking, ecosis search, external-archive import)
 
@@ -36,9 +45,15 @@ spectral_library_manager/
     online_libraries_dialog.py  "External libraries" dialog: ecosis.org live search + the two local-archive tabs
     library_resample_dialog.py  "Resample library to another library's grid" dialog
     settings_dialog.py          package-status table + "Install Dependencies" (see below)
-  dockwidget.py     The dock: store header, one grouped toolbar, hint line, 3-pane splitter
-                    (libraries | table | plot).
-                    Owns the single SpectralLibraryStore and wires every widget signal to it.
+    plots.py                    the matplotlib canvas: spectral regions, hover readout, envelope, pins
+    plot_panel.py               plot toolbar, pixel inspector card, index chips, ranked matches
+    raster_settings_dialog.py   per-layer band wavelengths / bands used / scaling
+    save_pixel_dialog.py        save a picked pixel (and pins) as located library samples
+    flow_layout.py              wrapping layout for chip rows
+  dockwidget.py     The dock: store header, one grouped toolbar, hint line, and a responsive
+                    work area (3 columns wide / 2 medium / stacked narrow).
+                    Owns the single SpectralLibraryStore, the per-layer raster analysis cache,
+                    the library-pairs and sensor-convolution caches, pins and canvas markers.
   plugin.py         QGIS plugin entry point (initGui/unload); gates the dock on venv_manager.
   python_manager.py Downloads a standalone Python interpreter (astral-sh/python-build-standalone).
   venv_manager.py   Builds an isolated venv from it and installs missing packages into it.

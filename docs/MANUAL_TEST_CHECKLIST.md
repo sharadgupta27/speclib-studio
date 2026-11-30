@@ -127,6 +127,46 @@ exported to CSV):
 - [ ] Clicking outside the raster's extent, or on a fully no-data pixel,
       shows a clear message rather than a traceback.
 
+### 6b. Any image format (1.5)
+
+The headless harness covers these. Re-check them by hand in the real GUI.
+
+- [ ] RGBA PNG/GeoTIFF or a drone orthomosaic: 3 bands are read (alpha
+      excluded) at RGB-camera wavelengths. The chips warn "8-bit image:
+      relative values".
+- [ ] Landsat C2 L2 `…_SR_B1…B7.TIF` loaded as 7 separate layers: one
+      click on any of them shows a 7-band spectrum scaled × 0.0000275 − 0.2.
+- [ ] Sentinel-2 SAFE `R10m/R20m` jp2 files loaded as layers: one
+      12-band spectrum is read, using the 10 m file where a band exists
+      twice.
+- [ ] A 4/5/6/8-band stack without metadata (several sensors match):
+      Raster settings opens with a prompt. Choose a sensor, Save, click
+      again: no prompt. Save and reopen the project: still no prompt (the
+      settings are stored in the layer).
+- [ ] Raster settings: switch off the water-vapour bands, set a manual
+      scaling preset, Save. The pixel is re-read immediately, and the
+      inspector shows "switched off in Raster settings".
+- [ ] A paletted land-cover raster or a single-band DEM: a clear message,
+      no traceback.
+
+### 6c. Pixel workflow (1.5)
+
+- [ ] Window 3×3 / 5×5: the ±1σ envelope appears and the inspector reports
+      the number of valid pixels. The choice is remembered across sessions.
+- [ ] Pin two pixels: dashed curves appear, coloured circle markers appear
+      on the map canvas, and "Clear pins (2)" removes both.
+- [ ] Save to library…: the code, suggested type and location are
+      pre-filled. The saved sample appears in the table, and "Show sample
+      locations on the map" puts it at the clicked pixel.
+- [ ] Double-click a ranked match: its library is selected and its row
+      highlighted.
+- [ ] Dock width: drag the dock narrow, medium and wide. The layout
+      switches between stacked, two-column and three-column, and the
+      toolbar becomes icon-only below ~520 px.
+- [ ] QGIS dark theme (Settings ▸ Options ▸ General ▸ UI theme = Night
+      Mapping): the plot background, text, chips and table are all
+      readable.
+
 ## 7. Processing (plan section 4)
 
 - [ ] Resample selected spectra to each built-in sensor in turn

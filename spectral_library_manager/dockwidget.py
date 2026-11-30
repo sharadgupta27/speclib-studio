@@ -1,8 +1,15 @@
-"""Assembles the Spectral Manager dock: a header naming the open store, one
-toolbar of grouped actions, a context-sensitive hint line, and a 3-pane
-splitter (libraries | spectra table | plot), wiring every widget's signals
-to the :class:`SpectralLibraryStore` and to QGIS itself (map tool, layer
-linkage, adding a samples layer to the project).
+"""Assembles the Spectral Manager dock and wires every widget signal to the
+:class:`SpectralLibraryStore` and to QGIS itself (map tool, layer linkage,
+samples layers, raster pixel reading).
+
+Layout: a header naming the open store, one toolbar of grouped actions, a
+context-sensitive hint line, and the work area. The work area adapts to
+the dock's width:
+
+- **wide** (≥ 1050 px): three columns (libraries | spectra | plot),
+- **medium**: libraries above spectra, the plot beside them,
+- **narrow** (a typical side dock): everything stacked, with icon-only
+  toolbar buttons.
 """
 
 from __future__ import annotations
@@ -11,8 +18,9 @@ import os
 import sqlite3
 
 import numpy as np
-from qgis.core import QgsApplication, QgsRasterLayer, QgsSettings
-from qgis.PyQt.QtCore import Qt
+from qgis.core import QgsApplication, QgsProject, QgsRasterLayer, QgsSettings
+from qgis.PyQt.QtCore import QSize, Qt
+from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QDialog,
     QDockWidget,
@@ -33,10 +41,21 @@ from qgis.PyQt.QtWidgets import (
 from .core import examples, processing
 from .core.db import BulkAddReport, SpectralLibraryStore
 from .core.models import ImportResult, Library, Sample, SensorProfile, Spectrum
+from .core.sensors import BUILTIN_SENSORS
 from .gis import layers as gis_layers
 from .gis.linkage import apply_links
 from .gis.map_tool import PixelPickMapTool
-from .gis.pixel_extraction import candidate_sensors, extract_pixel_spectrum, read_band_wavelengths, to_layer_crs
+from .gis.pixel_extraction import (
+    NeedsBandWavelengths,
+    PixelReading,
+    RasterSpectralSource,
+    analyse_layer,
+    extract_pixel,
+    inspect_layer,
+    load_settings,
+    save_settings,
+    to_layer_crs,
+)
 from .gis.tasks import RankLibraryTask
 from .widgets import theme
 from .widgets.export_dialog import MLExportDialog
@@ -46,14 +65,20 @@ from .widgets.library_resample_dialog import LibraryResampleDialog
 from .widgets.link_wizard import LinkSpectraWizard
 from .widgets.online_libraries_dialog import OnlineLibrariesDialog
 from .widgets.plot_panel import PlotPanel
+from .widgets.plots import PIN_COLORS, PinnedSpectrum
+from .widgets.raster_settings_dialog import RasterSettingsDialog
+from .widgets.save_pixel_dialog import SavePixelDialog
 from .widgets.sensor_editor import SensorProfileEditorDialog
 from .widgets.smooth_dialog import SmoothDialog
 from .widgets.spectra_table import NORMALIZE_METHODS, SpectraTablePanel
 
 SETTINGS_KEY_LAST_STORE = "spectral_manager/last_store_path"
+SETTINGS_KEY_WINDOW = "spectral_manager/pixel_window"
 # Unchanged since 1.0 so existing stores reuse their example library instead of gaining a second one.
 QUICK_START_LIBRARY_NAME = "Quick start (soil & vegetation)"
 PLUGIN_DIR = os.path.dirname(__file__)
+MAX_PINS = 6
+_WIDE, _MEDIUM, _NARROW = "wide", "medium", "narrow"
 
 
 def _plural(n: int, singular: str, plural: str | None = None) -> str:
@@ -68,28 +93,41 @@ class SpectralManagerDockWidget(QDockWidget):
         self._store: SpectralLibraryStore | None = None
         self._current_library_id: int | None = None
         self._pixel_tool: PixelPickMapTool | None = None
-        self._last_pixel: tuple[Spectrum, SensorProfile | None] | None = None
+        self._last_reading: PixelReading | None = None
+        self._last_click = None  # (map point, map CRS)
         self._rank_task: RankLibraryTask | None = None
         self._online_dialog: OnlineLibrariesDialog | None = None
-        self._layer_sensors: dict[str, SensorProfile] = {}  # raster layer id -> sensor the user confirmed
+        self._sources: dict[str, RasterSpectralSource] = {}  # raster layer id -> how to read it
+        self._pairs_cache: dict[int, list] = {}  # library id -> (sample, spectrum) pairs
+        self._rank_cache: dict = {}  # sensor-convolved library spectra, see similarity.rank_library
+        self._pins: list[PixelReading] = []
+        self._markers: list = []
+        self._layout_mode: str | None = None
 
         self._build_ui()
         self._apply_stylesheet()
         self._wire_signals()
         self._refresh_recent_store_chip()
+        try:
+            window = int(QgsSettings().value(SETTINGS_KEY_WINDOW, 1))
+        except (TypeError, ValueError):
+            window = 1
+        self.plot_panel.set_window_size(window)
+        try:
+            QgsProject.instance().layersRemoved.connect(self._on_layers_removed)
+        except Exception:  # noqa: BLE001 - not fatal: the cache is also validated on use
+            pass
 
     # -- construction --------------------------------------------------
     def _build_ui(self) -> None:
         outer = QWidget()
+        outer.setObjectName("SpectralManagerRoot")
         outer_layout = QVBoxLayout(outer)
         outer_layout.setContentsMargins(6, 6, 6, 6)
-
         self.stacked = QStackedWidget()
         outer_layout.addWidget(self.stacked)
-
         self.stacked.addWidget(self._build_empty_state_page())
         self.stacked.addWidget(self._build_main_page())
-
         self.setWidget(outer)
 
     def _build_empty_state_page(self) -> QWidget:
@@ -99,19 +137,18 @@ class SpectralManagerDockWidget(QDockWidget):
 
         icon_label = QLabel()
         icon_path = os.path.join(PLUGIN_DIR, "resources", "icon.svg")
-        icon_label.setPixmap(theme.icon_pixmap(icon_path, 72))
+        icon_label.setPixmap(theme.icon_pixmap(icon_path, 84))
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(icon_label)
         layout.addSpacing(10)
 
-        heading = QLabel("Open a spectral library store")
+        heading = QLabel("Spectral Library Manager")
         heading.setObjectName("EmptyStateHeading")
         heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(heading)
-
         body = QLabel(
-            "A store is one GeoPackage file that holds all your spectral libraries, samples and "
-            "spectra. It also opens in QGIS's Browser, like any GeoPackage."
+            "Keep field and lab spectra in one GeoPackage store, compare them with any image you can open in "
+            "QGIS, and build training libraries straight from image pixels."
         )
         body.setObjectName("EmptyStateBody")
         body.setWordWrap(True)
@@ -134,7 +171,28 @@ class SpectralManagerDockWidget(QDockWidget):
         self.recent_store_chip = self._build_recent_store_chip()
         layout.addSpacing(12)
         layout.addWidget(self.recent_store_chip)
+        layout.addSpacing(18)
 
+        steps = QFrame()
+        steps.setObjectName("StepsCard")
+        steps_layout = QVBoxLayout(steps)
+        steps_layout.setContentsMargins(14, 10, 14, 10)
+        steps_layout.setSpacing(4)
+        title = QLabel("How it works")
+        title.setObjectName("PanelHeaderTitle")
+        steps_layout.addWidget(title)
+        for n, text in enumerate((
+            "<b>Open or create a store</b>: one .gpkg file for all your libraries.",
+            "<b>Import</b> CSV, ENVI and ASD files, ecosis.org, ECOSTRESS or USGS spectra, or try the examples.",
+            "<b>Pick pixel</b> on any raster (GeoTIFF, ENVI, NetCDF, JPEG2000, drone and phone photos, per-band "
+            "Landsat and Sentinel-2 files) to compare it with your library.",
+            "<b>Save pixels</b> as samples, then <b>Export</b> an ML-ready table.",
+        ), start=1):
+            step = QLabel(f"<span style='color:{theme.TEAL};font-weight:700'>{n}</span>&nbsp;&nbsp;{text}")
+            step.setWordWrap(True)
+            step.setObjectName("StepLabel")
+            steps_layout.addWidget(step)
+        layout.addWidget(steps)
         layout.addStretch(3)
         return page
 
@@ -143,16 +201,13 @@ class SpectralManagerDockWidget(QDockWidget):
         chip.setObjectName("RecentStoreChip")
         chip_layout = QHBoxLayout(chip)
         chip_layout.setContentsMargins(12, 8, 8, 8)
-
         self.recent_store_label = QLabel()
         self.recent_store_label.setWordWrap(True)
         chip_layout.addWidget(self.recent_store_label, stretch=1)
-
         self.reopen_store_button = QPushButton(theme.icon("history"), "Reopen")
         self.reopen_store_button.setToolTip("Reopen the last spectral library store you used")
         self.reopen_store_button.clicked.connect(self._reopen_last_store)
         chip_layout.addWidget(self.reopen_store_button)
-
         chip.setVisible(False)
         return chip
 
@@ -172,10 +227,12 @@ class SpectralManagerDockWidget(QDockWidget):
         button = QToolButton()
         button.setObjectName("ToolbarButton")
         button.setIcon(theme.icon(icon_name))
+        button.setIconSize(QSize(18, 18))
         button.setText(text)
         button.setToolTip(tooltip)
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         if menu is not None:
+            menu.setToolTipsVisible(True)
             button.setMenu(menu)
             button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         return button
@@ -183,7 +240,7 @@ class SpectralManagerDockWidget(QDockWidget):
     def _build_main_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 0, 0, 6)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
 
         # Header: which store is open, what's in it, and how to change it.
@@ -192,7 +249,7 @@ class SpectralManagerDockWidget(QDockWidget):
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(10, 6, 6, 6)
         store_icon = QLabel()
-        store_icon.setPixmap(theme.icon("library-stack").pixmap(20, 20))
+        store_icon.setPixmap(theme.icon("library-stack").pixmap(22, 22))
         header_layout.addWidget(store_icon)
         name_col = QVBoxLayout()
         name_col.setSpacing(0)
@@ -222,14 +279,19 @@ class SpectralManagerDockWidget(QDockWidget):
         self.import_button = self._toolbar_button("import", "Import", "Add spectra to the store", import_menu)
 
         self.pixel_button = self._toolbar_button(
-            "crosshair", "Pick pixel", "Click a raster pixel on the map to compare its spectrum with your library"
+            "crosshair", "Pick pixel",
+            "Click any raster pixel on the map to read its spectrum and compare it with your library\n"
+            "(multispectral, hyperspectral, drone or photo; GeoTIFF, ENVI, NetCDF, JPEG2000, …)",
         )
         self.pixel_button.setCheckable(True)
 
         map_menu = QMenu(self)
         self.link_action = map_menu.addAction(theme.icon("link"), "Link samples to layer features…")
         self.show_on_map_action = map_menu.addAction(theme.icon("map-pin"), "Show sample locations on the map")
-        self.map_button = self._toolbar_button("map-pin", "Map", "Connect samples with vector layers", map_menu)
+        map_menu.addSeparator()
+        self.raster_settings_action = map_menu.addAction(theme.icon("sliders"), "Raster settings for the active layer…")
+        self.raster_settings_action.setToolTip("Band wavelengths, bands used and reflectance scaling of the selected raster layer")
+        self.map_button = self._toolbar_button("map-pin", "Map", "Samples on the map, and raster settings", map_menu)
 
         self.export_button = self._toolbar_button(
             "export", "Export…", "Export the selected library as an ML-ready CSV/Parquet table"
@@ -242,7 +304,8 @@ class SpectralManagerDockWidget(QDockWidget):
         self.sensors_action = tools_menu.addAction(theme.icon("sensor"), "Sensor profiles…")
         self.tools_button = self._toolbar_button("sensor", "Tools", "Cross-library resampling and sensor profiles", tools_menu)
 
-        for button in (self.import_button, self.pixel_button, self.map_button, self.export_button, self.tools_button):
+        self._toolbar_buttons = (self.import_button, self.pixel_button, self.map_button, self.export_button, self.tools_button)
+        for button in self._toolbar_buttons:
             toolbar.addWidget(button)
         toolbar.addStretch(1)
         layout.addLayout(toolbar)
@@ -252,22 +315,60 @@ class SpectralManagerDockWidget(QDockWidget):
         self.hint_label.setWordWrap(True)
         layout.addWidget(self.hint_label)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
         self.library_panel = LibraryPanel()
         self.spectra_table = SpectraTablePanel()
         self.plot_panel = PlotPanel()
-        splitter.addWidget(self.library_panel)
-        splitter.addWidget(self.spectra_table)
-        splitter.addWidget(self.plot_panel)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setStretchFactor(2, 1)
-        splitter.setSizes([180, 460, 440])
-        layout.addWidget(splitter, stretch=1)
+        self.browser_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.browser_splitter.setChildrenCollapsible(False)
+        self.browser_splitter.addWidget(self.library_panel)
+        self.browser_splitter.addWidget(self.spectra_table)
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.main_splitter.setChildrenCollapsible(False)
+        self.main_splitter.addWidget(self.browser_splitter)
+        self.main_splitter.addWidget(self.plot_panel)
+        layout.addWidget(self.main_splitter, stretch=1)
+        self._apply_responsive_layout(force=True)
         return page
 
     def _apply_stylesheet(self) -> None:
         theme.apply_stylesheet(self)
+
+    # -- responsive layout ---------------------------------------------------
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self._apply_responsive_layout()
+
+    def _apply_responsive_layout(self, force: bool = False) -> None:
+        width = self.width()
+        mode = _WIDE if width >= 1050 else (_MEDIUM if width >= 640 else _NARROW)
+        if mode == self._layout_mode and not force:
+            return
+        self._layout_mode = mode
+        horizontal, vertical = Qt.Orientation.Horizontal, Qt.Orientation.Vertical
+        if mode == _WIDE:
+            self.main_splitter.setOrientation(horizontal)
+            self.browser_splitter.setOrientation(horizontal)
+            self.browser_splitter.setSizes([200, 480])
+            self.main_splitter.setSizes([680, 520])
+        elif mode == _MEDIUM:
+            self.main_splitter.setOrientation(horizontal)
+            self.browser_splitter.setOrientation(vertical)
+            self.browser_splitter.setSizes([150, 400])
+            self.main_splitter.setSizes([360, 420])
+        else:
+            self.main_splitter.setOrientation(vertical)
+            self.browser_splitter.setOrientation(vertical)
+            self.browser_splitter.setSizes([90, 230])
+            self.main_splitter.setSizes([320, 680])
+        self.plot_panel.set_compact(mode == _NARROW)
+        self.spectra_table.set_compact(mode == _NARROW)
+        self.library_panel.set_compact(mode == _NARROW)
+        style = Qt.ToolButtonStyle.ToolButtonIconOnly if width < 520 else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        for button in self._toolbar_buttons:
+            button.setToolButtonStyle(style)
+
+    def layout_mode(self) -> str:
+        return self._layout_mode or _WIDE
 
     def _wire_signals(self) -> None:
         self.new_store_button.clicked.connect(lambda: self._choose_store(create=True))
@@ -289,12 +390,20 @@ class SpectralManagerDockWidget(QDockWidget):
         self.spectra_table.exportRequested.connect(self._on_export_selected_requested)
 
         self.plot_panel.matchSettingsChanged.connect(self._rerank_last_pixel)
+        self.plot_panel.windowSizeChanged.connect(self._on_window_size_changed)
+        self.plot_panel.savePixelRequested.connect(self._on_save_pixel_requested)
+        self.plot_panel.pinPixelRequested.connect(self._on_pin_requested)
+        self.plot_panel.clearPinsRequested.connect(self._clear_pins)
+        self.plot_panel.rasterSettingsRequested.connect(self._on_pixel_raster_settings)
+        self.plot_panel.closePixelRequested.connect(self._close_pixel_view)
+        self.plot_panel.matchActivated.connect(self._on_match_activated)
 
         self.import_files_action.triggered.connect(self._on_import_clicked)
         self.import_external_action.triggered.connect(self._on_online_libraries_clicked)
         self.quick_start_action.triggered.connect(self._on_quick_start_requested)
         self.link_action.triggered.connect(self._on_link_library_requested)
         self.show_on_map_action.triggered.connect(self._on_add_to_map)
+        self.raster_settings_action.triggered.connect(self._on_active_layer_raster_settings)
         self.export_button.clicked.connect(self._on_export_library_requested)
         self.resample_library_action.triggered.connect(self._on_resample_library_clicked)
         self.sensors_action.triggered.connect(self._on_sensors_clicked)
@@ -329,14 +438,16 @@ class SpectralManagerDockWidget(QDockWidget):
         self._open_store(path)
 
     def _close_store(self) -> None:
-        """Closes the open store and resets every piece of state tied to it
-        (previously the pixel tool stayed armed and fired against a closed
-        store after "Change store")."""
+        """Closes the open store and resets every piece of state tied to it."""
 
         self.pixel_button.setChecked(False)
         self._rank_task = None
-        self._last_pixel = None
-        self._layer_sensors.clear()
+        self._last_reading = None
+        self._last_click = None
+        self._clear_pins()
+        self._sources.clear()
+        self._pairs_cache.clear()
+        self._rank_cache.clear()
         if self._online_dialog is not None:
             self._online_dialog.close()
             self._online_dialog = None
@@ -375,9 +486,21 @@ class SpectralManagerDockWidget(QDockWidget):
         return library
 
     # -- library list -------------------------------------------------------
+    def _library_pairs(self, library_id: int) -> list[tuple[Sample, Spectrum]]:
+        pairs = self._pairs_cache.get(library_id)
+        if pairs is None:
+            pairs = self._store.library_pairs(library_id)
+            self._pairs_cache[library_id] = pairs
+        return pairs
+
+    def _invalidate_data(self) -> None:
+        self._pairs_cache.clear()
+        self._rank_cache.clear()
+
     def _refresh_libraries(self, select_id: int | None = None) -> None:
         if self._store is None:
             return
+        self._invalidate_data()
         libraries = self._store.list_libraries()
         counts = self._store.library_sample_counts()
         n_spectra = self._store.count_spectra()
@@ -397,18 +520,23 @@ class SpectralManagerDockWidget(QDockWidget):
         self._current_library_id = library_id
         self._reload_table()
         self._update_hint()
+        if self._last_reading is not None and not self.plot_panel.search_all_libraries():
+            self._rank_reading(self._last_reading)
 
     def _reload_table(self) -> None:
         if self._store is None or self._current_library_id is None:
             self.spectra_table.set_pairs([])
-            self.plot_panel.show_pairs([])
+            if self._last_reading is None:
+                self.plot_panel.show_pairs([])
             return
-        self.spectra_table.set_pairs(self._store.library_pairs(self._current_library_id))
-        if self._last_pixel is None:
+        self.spectra_table.set_pairs(self._library_pairs(self._current_library_id))
+        if self._last_reading is None:
             self.plot_panel.show_pairs([])
 
     def _on_table_selection_changed(self, pairs) -> None:
-        self._last_pixel = None
+        if not pairs and self._last_reading is not None:
+            return  # keep the pixel view when a reload merely cleared the selection
+        self._last_reading = None
         self.plot_panel.show_pairs(pairs)
 
     def _on_new_library_requested(self, name: str, description: str) -> None:
@@ -429,15 +557,24 @@ class SpectralManagerDockWidget(QDockWidget):
         if self._store is None:
             return
         if self.pixel_button.isChecked():
-            scope = "all libraries" if self.plot_panel.search_all_libraries() else f"“{self.library_panel.selected_library_name()}”"
+            if self.plot_panel.search_all_libraries():
+                scope = "all libraries"
+            elif self._current_library_id is not None:
+                scope = f"“{self.library_panel.selected_library_name()}”"
+            else:
+                scope = None
+            target = f"its spectrum is compared with {scope}" if scope else "select a library to compare it with"
             text = (
-                f"<b>Pick pixel is on.</b> Click a raster pixel on the map — its spectrum is compared with {scope}. "
-                "Click the button again to stop."
+                f"<b>Pick pixel is on.</b> Click a raster pixel on the map — {target}. "
+                "Pin pixels to compare them, or save them to a library. Click the button again to stop."
             )
         elif self.library_panel.list_widget.count() == 0:
             text = "Start with <b>Import</b>: bring in your own spectra files, an external library, or the example spectra."
         elif self._current_library_id is not None and self.spectra_table.pair_count() == 0:
-            text = f"“{self.library_panel.selected_library_name()}” is empty — use <b>Import</b> to add spectra to it."
+            text = (
+                f"“{self.library_panel.selected_library_name()}” is empty — use <b>Import</b>, or "
+                "<b>Pick pixel</b> and save image pixels into it."
+            )
         else:
             text = (
                 "Click spectra to plot them (Ctrl/Shift for several) · right-click for processing and export · "
@@ -561,17 +698,22 @@ class SpectralManagerDockWidget(QDockWidget):
         self._iface.messageBar().pushSuccess(
             "Spectral Manager", f"Linked {_plural(n_linked, 'sample')} to features of “{layer.name()}”."
         )
+        self._invalidate_data()
         self._reload_table()
 
     # -- sensors ----------------------------------------------------------
     def _on_sensors_clicked(self) -> None:
         SensorProfileEditorDialog(self._store, parent=self).exec()
+        self._sources.clear()  # custom sensors may have changed
 
     def _pick_sensor(self, prompt: str, band_count: int | None = None) -> SensorProfile | None:
         dlg = SensorProfileEditorDialog(self._store, parent=self, pick_mode=True, band_count=band_count, prompt=prompt)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return None
         return dlg.selected_sensor()
+
+    def _custom_sensors(self) -> list[SensorProfile]:
+        return self._store.list_sensors() if self._store is not None else []
 
     # -- cross-library resampling --------------------------------------------
     def _on_resample_library_clicked(self) -> None:
@@ -696,7 +838,7 @@ class SpectralManagerDockWidget(QDockWidget):
         if self._store is None or self._current_library_id is None:
             QMessageBox.information(self, "No library selected", "Select a library first.")
             return
-        pairs = self._store.library_pairs(self._current_library_id)
+        pairs = self._library_pairs(self._current_library_id)
         self._open_export_dialog(pairs, self.library_panel.selected_library_name())
 
     def _on_export_selected_requested(self, pairs: list[tuple[Sample, Spectrum]]) -> None:
@@ -721,7 +863,8 @@ class SpectralManagerDockWidget(QDockWidget):
             QMessageBox.information(
                 self, "No sample locations",
                 "None of this library's samples has coordinates yet.\n\nUse Map ▸ Link samples to layer "
-                "features… — it can copy each sample's location from its feature.",
+                "features… (it can copy each sample's location from its feature), or save image pixels into "
+                "the library with Pick pixel.",
             )
             return
         except RuntimeError as exc:
@@ -735,19 +878,20 @@ class SpectralManagerDockWidget(QDockWidget):
     def _on_pixel_tool_toggled(self, checked: bool) -> None:
         canvas = self._iface.mapCanvas()
         if checked:
-            if self._store is None or (self._current_library_id is None and not self.plot_panel.search_all_libraries()):
+            if self._store is None:
                 self.pixel_button.blockSignals(True)
                 self.pixel_button.setChecked(False)
                 self.pixel_button.blockSignals(False)
-                QMessageBox.information(self, "No library selected", "Select the library to compare pixels with first.")
                 return
             self._pixel_tool = PixelPickMapTool(canvas, self._on_pixel_picked)
             self._pixel_tool.deactivated.connect(self._on_pixel_tool_deactivated)
             canvas.setMapTool(self._pixel_tool)
-            self.plot_panel.show_match_controls(True)
-        elif self._pixel_tool is not None:
-            tool, self._pixel_tool = self._pixel_tool, None
-            canvas.unsetMapTool(tool)
+            self.pixel_button.setIcon(theme.icon("crosshair-white"))
+        else:
+            self.pixel_button.setIcon(theme.icon("crosshair"))
+            if self._pixel_tool is not None:
+                tool, self._pixel_tool = self._pixel_tool, None
+                canvas.unsetMapTool(tool)
         self._update_hint()
 
     def _on_pixel_tool_deactivated(self) -> None:
@@ -756,130 +900,379 @@ class SpectralManagerDockWidget(QDockWidget):
         self.pixel_button.blockSignals(True)
         self.pixel_button.setChecked(False)
         self.pixel_button.blockSignals(False)
+        self.pixel_button.setIcon(theme.icon("crosshair"))
         self._update_hint()
 
+    def _project_rasters(self) -> list[QgsRasterLayer]:
+        try:
+            return [l for l in QgsProject.instance().mapLayers().values() if isinstance(l, QgsRasterLayer)]
+        except Exception:  # noqa: BLE001
+            return []
+
     def _raster_under_click(self, point) -> QgsRasterLayer | None:
-        """The active layer if it is a raster; otherwise the topmost visible
-        raster whose footprint contains the click — so users don't have to
-        select the layer in the Layers panel first."""
+        """The active layer if it is a raster that contains the click;
+        otherwise the topmost visible raster whose footprint contains it —
+        so users don't have to select the layer in the Layers panel first."""
 
         canvas = self._iface.mapCanvas()
-        active = self._iface.activeLayer()
-        if isinstance(active, QgsRasterLayer):
-            return active
         canvas_crs = canvas.mapSettings().destinationCrs()
+
+        def contains(layer) -> bool:
+            try:
+                return layer.isValid() and layer.extent().contains(to_layer_crs(layer, point, canvas_crs))
+            except Exception:  # noqa: BLE001 - a failed reprojection just rules the layer out
+                return False
+
+        active = self._iface.activeLayer()
+        if isinstance(active, QgsRasterLayer) and contains(active):
+            return active
         for layer in canvas.layers():
-            if isinstance(layer, QgsRasterLayer):
-                try:
-                    if layer.extent().contains(to_layer_crs(layer, point, canvas_crs)):
-                        return layer
-                except Exception:  # noqa: BLE001 - a failed reprojection just rules the layer out
-                    continue
+            if isinstance(layer, QgsRasterLayer) and contains(layer):
+                return layer
         return None
 
-    def _sensor_for_layer(self, layer: QgsRasterLayer) -> tuple[SensorProfile | None, bool]:
-        """``(sensor, ok)``: the sensor that labels this raster's bands
-        (``None`` when the raster carries its own wavelengths), or
-        ``ok=False`` if the user cancelled."""
+    def _on_layers_removed(self, layer_ids) -> None:
+        removed = set(layer_ids)
+        for key, source in list(self._sources.items()):
+            if key in removed or removed & set(source.layer_ids):
+                del self._sources[key]
 
-        found = read_band_wavelengths(layer)
-        n_bands = layer.dataProvider().bandCount()
-        if found is not None and len(found.centers_nm) == n_bands:
-            return found.as_sensor(layer.name()), True
-        if layer.id() in self._layer_sensors:
-            return self._layer_sensors[layer.id()], True
-        custom = self._store.list_sensors() if self._store is not None else []
-        candidates = candidate_sensors(layer, custom)
-        if len(candidates) == 1:
-            sensor = candidates[0]
-            self._iface.messageBar().pushInfo(
-                "Spectral Manager",
-                f"“{layer.name()}” has no wavelength metadata; its {n_bands} bands are read as {sensor.label}.",
+    def _source_for_layer(self, layer: QgsRasterLayer, *, ask: bool = True) -> RasterSpectralSource | None:
+        """How to read spectra from ``layer``, asking the user (Raster
+        settings) when the image documents no wavelengths. ``None`` if the
+        layer cannot be read or the user cancelled."""
+
+        cached = self._sources.get(layer.id())
+        if cached is not None:
+            return cached
+        settings = load_settings(layer)
+        custom = self._custom_sensors()
+        try:
+            source = analyse_layer(layer, settings=settings, custom_sensors=custom, project_layers=self._project_rasters())
+        except NeedsBandWavelengths as need:
+            if len(need.candidates) == 1:
+                settings.sensor_key = need.candidates[0].key
+                save_settings(layer, settings)
+                self._iface.messageBar().pushInfo(
+                    "Spectral Manager",
+                    f"“{layer.name()}” has no wavelength metadata; its {need.n_bands} bands are read as "
+                    f"{need.candidates[0].label}. Change this in Map ▸ Raster settings.",
+                )
+            elif not ask or not self._edit_raster_settings(layer, prompt=str(need) + "."):
+                return None
+            return self._source_for_layer(layer, ask=False)
+        except ValueError as exc:
+            self._iface.messageBar().pushWarning("Spectral Manager", str(exc))
+            return None
+        self._sources[layer.id()] = source
+        return source
+
+    def _edit_raster_settings(self, layer: QgsRasterLayer, prompt: str = "") -> bool:
+        """Opens Raster settings for ``layer``; True if the user saved."""
+
+        try:
+            inspection = inspect_layer(layer, self._custom_sensors())
+        except Exception as exc:  # noqa: BLE001
+            self._iface.messageBar().pushWarning("Spectral Manager", f"Cannot inspect “{layer.name()}”: {exc}")
+            return False
+        if len(inspection.desc.bands) == 1 and inspection.auto_wavelengths is None:
+            QMessageBox.information(
+                self, "Single-band raster",
+                f"“{layer.name()}” has one band, so on its own it has no spectrum.\n\nLoad the scene's other band "
+                "files as layers too — Landsat (…_SR_B1…B7.TIF) and Sentinel-2 (…_B02…B12.jp2) band files are "
+                "assembled automatically — or use a multi-band image.",
             )
-        else:
-            sensor = self._pick_sensor(
-                f"“{layer.name()}” has {n_bands} bands but no wavelength metadata. Which sensor's bands are they?",
-                band_count=n_bands,
-            )
-            if sensor is None:
-                return None, False
-        self._layer_sensors[layer.id()] = sensor
-        return sensor, True
+            return False
+        sensors = list(BUILTIN_SENSORS.values()) + self._custom_sensors()
+        dlg = RasterSettingsDialog(layer.name(), inspection, load_settings(layer), sensors, parent=self, prompt=prompt)
+        if dlg.exec() != QDialog.DialogCode.Accepted or dlg.result_settings() is None:
+            return False
+        save_settings(layer, dlg.result_settings())
+        self._sources.pop(layer.id(), None)
+        try:
+            QgsProject.instance().setDirty(True)
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+    def _on_active_layer_raster_settings(self) -> None:
+        layer = self._iface.activeLayer()
+        if not isinstance(layer, QgsRasterLayer):
+            QMessageBox.information(self, "No raster selected", "Select a raster layer in the Layers panel first.")
+            return
+        if self._edit_raster_settings(layer):
+            self._reread_last_pixel(only_layer=layer.id())
+
+    def _on_pixel_raster_settings(self) -> None:
+        if self._last_reading is None:
+            self._on_active_layer_raster_settings()
+            return
+        layer = self._last_reading.source.anchor
+        if self._edit_raster_settings(layer):
+            self._reread_last_pixel()
 
     def _on_pixel_picked(self, point) -> None:
         if self._store is None:
             return
         layer = self._raster_under_click(point)
         if layer is None:
-            QMessageBox.information(
-                self, "No raster here", "There is no visible raster layer under that point. Add or show a "
-                "hyperspectral/multispectral raster, or select it in the Layers panel."
+            self._iface.messageBar().pushInfo(
+                "Spectral Manager", "There is no visible raster layer under that point — add or show an image there."
             )
             return
-        sensor, ok = self._sensor_for_layer(layer)
-        if not ok:
+        source = self._source_for_layer(layer)
+        if source is None:
             return
         canvas_crs = self._iface.mapCanvas().mapSettings().destinationCrs()
+        self._read_and_show(source, point, canvas_crs)
+
+    def _read_and_show(self, source: RasterSpectralSource, point, crs) -> None:
         try:
-            spectrum = extract_pixel_spectrum(layer, point, sensor=sensor, point_crs=canvas_crs)
+            reading = extract_pixel(source, point, crs, window=self.plot_panel.window_size())
         except ValueError as exc:
             self._iface.messageBar().pushWarning("Spectral Manager", str(exc))
             return
-        self._last_pixel = (spectrum, sensor)
-        self._rank_pixel(spectrum, sensor)
+        self._last_reading = reading
+        self._last_click = (point, crs)
+        self._place_marker(point)
+        ranking = self._can_rank()
+        self.plot_panel.show_pixel(reading, ranking=ranking)
+        if ranking:
+            self._rank_reading(reading)
+
+    def _reread_last_pixel(self, only_layer: str | None = None) -> None:
+        if self._last_reading is None or self._last_click is None:
+            return
+        layer = self._last_reading.source.anchor
+        if only_layer is not None and layer.id() != only_layer:
+            return
+        source = self._source_for_layer(layer)
+        if source is not None:
+            self._read_and_show(source, *self._last_click)
+
+    def _on_window_size_changed(self, size: int) -> None:
+        QgsSettings().setValue(SETTINGS_KEY_WINDOW, int(size))
+        if self._last_reading is not None and self._last_click is not None:
+            self._read_and_show(self._last_reading.source, *self._last_click)
+
+    def _close_pixel_view(self) -> None:
+        self._last_reading = None
+        self._last_click = None
+        self._remove_markers(keep_pins=True)
+        self.plot_panel.show_pairs(self.spectra_table.selected_pairs())
+
+    # -- ranking -----------------------------------------------------------------
+    def _can_rank(self) -> bool:
+        return self._store is not None and (self.plot_panel.search_all_libraries() or self._current_library_id is not None)
 
     def _rerank_last_pixel(self) -> None:
         self._update_hint()
-        if self._last_pixel is not None:
-            self._rank_pixel(*self._last_pixel)
+        if self._last_reading is not None:
+            self._rank_reading(self._last_reading)
+
+    def _rank_reading(self, reading: PixelReading) -> None:
+        if not self._can_rank():
+            self.plot_panel.set_matches([], "")
+            return
+        if self.plot_panel.search_all_libraries():
+            pairs = [p for lib in self._store.list_libraries() for p in self._library_pairs(lib.id)]
+        else:
+            pairs = self._library_pairs(self._current_library_id)
+        metric = self.plot_panel.current_metric()
+        query_w, query_v = reading.spectrum.as_arrays()
+        sensor = reading.source.as_sensor()
+        if sensor is not None and len(sensor.bands) != len(query_w):
+            sensor = None  # bands dropped as no-data at this pixel: compare on the common grid instead
+        task = RankLibraryTask(query_w, query_v, pairs, metric=metric, top_n=25, sensor=sensor, cache=self._rank_cache)
+        task.taskCompleted.connect(lambda: self._on_ranking_finished(task))
+        task.taskTerminated.connect(lambda: self._on_ranking_failed(task))
+        self._rank_task = task
+        QgsApplication.taskManager().addTask(task)
 
     def _rank_pixel(self, spectrum: Spectrum, sensor: SensorProfile | None) -> None:
-        if self.plot_panel.search_all_libraries():
-            pairs = [p for lib in self._store.list_libraries() for p in self._store.library_pairs(lib.id)]
-        elif self._current_library_id is not None:
-            pairs = self._store.library_pairs(self._current_library_id)
-        else:
+        """Backwards-compatible: rank a bare spectrum (no reading)."""
+
+        if not self._can_rank():
             return
-        metric = self.plot_panel.current_metric()
+        if self.plot_panel.search_all_libraries():
+            pairs = [p for lib in self._store.list_libraries() for p in self._library_pairs(lib.id)]
+        else:
+            pairs = self._library_pairs(self._current_library_id)
         query_w, query_v = spectrum.as_arrays()
-        task = RankLibraryTask(query_w, query_v, pairs, metric=metric, top_n=25, sensor=sensor)
+        task = RankLibraryTask(query_w, query_v, pairs, metric=self.plot_panel.current_metric(), top_n=25, sensor=sensor)
         task.taskCompleted.connect(lambda: self._on_ranking_finished(task, spectrum))
         task.taskTerminated.connect(lambda: self._on_ranking_failed(task))
         self._rank_task = task
         QgsApplication.taskManager().addTask(task)
 
-    def _on_ranking_finished(self, task: RankLibraryTask, spectrum: Spectrum) -> None:
+    def _on_ranking_finished(self, task: RankLibraryTask, spectrum: Spectrum | None = None) -> None:
         if task is not self._rank_task:
             return  # superseded by a newer click
         self._rank_task = None
-        w, v = spectrum.as_arrays()
-        self.plot_panel.show_pixel_comparison(w, v, task.ranked, metric=task.metric)
+        if spectrum is not None and self._last_reading is None:
+            w, v = spectrum.as_arrays()
+            self.plot_panel.show_pixel_comparison(w, v, task.ranked, metric=task.metric)
+            return
+        self.plot_panel.set_matches(task.ranked, task.metric)
 
     def _on_ranking_failed(self, task: RankLibraryTask) -> None:
         if task is not self._rank_task:
             return
         self._rank_task = None
+        self.plot_panel.set_matches([], task.metric)
         if task.error:
             self._iface.messageBar().pushWarning("Spectral Manager", f"Could not rank the library: {task.error}")
 
+    def _on_match_activated(self, match) -> None:
+        """Double-click on a match: show it in its library's table."""
+
+        if match.sample.library_id != self._current_library_id:
+            self.library_panel.select_library(match.sample.library_id)
+        self.spectra_table.select_spectrum(match.spectrum.id)
+
+    # -- pins & markers -------------------------------------------------------------
+    def _on_pin_requested(self) -> None:
+        if self._last_reading is None:
+            return
+        if any(self._same_pixel(p, self._last_reading) for p in self._pins):
+            return  # already pinned
+        if len(self._pins) >= MAX_PINS:
+            self._pins.pop(0)
+        self._pins.append(self._last_reading)
+        self._sync_pins()
+
+    @staticmethod
+    def _same_pixel(a: PixelReading, b: PixelReading) -> bool:
+        if a.source.anchor.id() != b.source.anchor.id() or a.window != b.window:
+            return False
+        if a.position is not None and b.position is not None:
+            return a.position == b.position
+        return a.spectrum.values == b.spectrum.values
+
+    def _clear_pins(self) -> None:
+        self._pins = []
+        self._sync_pins()
+
+    def _sync_pins(self) -> None:
+        pinned = [PinnedSpectrum(p.title.split(" · ", 1)[-1] if p.position else p.title, p.spectrum) for p in self._pins]
+        self.plot_panel.set_pins(pinned)
+        self._remove_markers(keep_pins=False)
+        for i, reading in enumerate(self._pins):
+            if reading.map_point is not None:
+                self._add_marker(reading.map_point, PIN_COLORS[i % len(PIN_COLORS)], pinned=True)
+        if self._last_click is not None and self._last_reading is not None:
+            self._add_marker(self._last_click[0], None, pinned=False)
+
+    def _place_marker(self, point) -> None:
+        self._remove_markers(keep_pins=True)
+        self._add_marker(point, None, pinned=False)
+
+    def _add_marker(self, point, color: str | None, pinned: bool) -> None:
+        try:
+            from qgis.gui import QgsVertexMarker
+
+            icon_types = getattr(QgsVertexMarker, "IconType", QgsVertexMarker)  # scoped (QGIS 4) or flat (QGIS 3)
+            marker = QgsVertexMarker(self._iface.mapCanvas())
+            marker.setCenter(point)
+            marker.setIconType(icon_types.ICON_CIRCLE if pinned else icon_types.ICON_CROSS)
+            marker.setIconSize(11 if pinned else 16)
+            marker.setPenWidth(3 if pinned else 2)
+            marker.setColor(QColor(color or theme.TEAL))
+            marker.setFillColor(QColor(255, 255, 255, 150) if pinned else QColor(0, 0, 0, 0))
+            self._markers.append((marker, pinned))
+        except Exception:  # noqa: BLE001 - markers are a nicety; never block picking
+            pass
+
+    def _remove_markers(self, keep_pins: bool) -> None:
+        kept = []
+        for marker, pinned in self._markers:
+            if keep_pins and pinned:
+                kept.append((marker, pinned))
+                continue
+            try:
+                self._iface.mapCanvas().scene().removeItem(marker)
+            except Exception:  # noqa: BLE001
+                pass
+        self._markers = kept
+
+    # -- saving pixels ---------------------------------------------------------------
+    def _unique_code(self, library_id: int, code: str, taken: set[str]) -> str:
+        if code not in taken:
+            return code
+        n = 2
+        while f"{code}_{n}" in taken:
+            n += 1
+        return f"{code}_{n}"
+
+    def _on_save_pixel_requested(self) -> None:
+        reading = self._last_reading
+        if reading is None or self._store is None:
+            return
+        dlg = SavePixelDialog(
+            reading, self._store.list_libraries(), self._current_library_id, n_pins=len(self._pins),
+            create_library=self._create_library, parent=self,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        library_id = dlg.library_id()
+        taken = {s.sample_code for s in self._store.list_samples(library_id=library_id)}
+        readings = [(reading, dlg.sample_code())]
+        if dlg.save_pins():
+            for i, pin in enumerate(self._pins, start=1):
+                if not self._same_pixel(pin, reading):
+                    readings.append((pin, f"{dlg.sample_code()}_pin{i}"))
+        pairs = []
+        for rd, code in readings:
+            code = self._unique_code(library_id, code, taken)
+            taken.add(code)
+            pairs.append(self._reading_to_pair(rd, code, dlg.sample_type(), dlg.notes() if rd is reading else rd.title))
+        report = self._persist(pairs, library_id)
+        self._refresh_libraries(select_id=library_id)
+        self._iface.messageBar().pushSuccess(
+            "Spectral Manager",
+            f"Saved {_plural(report.new_spectra, 'pixel spectrum', 'pixel spectra')} to “{self._store.get_library(library_id).name}”.",
+        )
+
+    @staticmethod
+    def _reading_to_pair(reading: PixelReading, code: str, sample_type: str, notes: str) -> tuple[Sample, Spectrum]:
+        lon, lat = reading.lonlat if reading.lonlat else (None, None)
+        metadata = {
+            "source": "image pixel",
+            "layer": reading.source.label,
+            "raster": reading.source.anchor.source(),
+            "window": reading.window,
+            "n_pixels": reading.n_pixels,
+            "wavelengths_from": reading.source.wavelength_source,
+            "scaling": reading.source.scaling.note,
+        }
+        if reading.position is not None:
+            metadata.update(row=reading.position.row + 1, col=reading.position.col + 1)
+        if reading.std is not None:
+            metadata["window_std"] = [round(float(s), 6) for s in reading.std]
+        sample = Sample(
+            id=None, library_id=None, sample_code=code, sample_type=sample_type,
+            longitude=lon, latitude=lat, notes=notes, metadata=metadata,
+        )
+        spectrum = reading.spectrum.replace_values(reading.spectrum.wavelengths_nm, reading.spectrum.values)
+        return sample, spectrum
+
     # -- lifecycle -----------------------------------------------------------
-    def closeEvent(self, event) -> None:
-        # QDockWidget's own title-bar "x" fires this exact same closeEvent
-        # as a genuine teardown would, but QGIS doesn't destroy the widget
-        # on that close — it's just hidden, and plugin.py's _toggle_dock
-        # reuses this same instance on the next open (setVisible(True)).
-        # Closing the store's sqlite connection here left it permanently
-        # unusable after a close-then-reopen; only unset the map tool
-        # (cheap to recreate) and leave the store connection alone — see
-        # shutdown() for the actual plugin-unload teardown.
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        # QGIS doesn't destroy the dock on its title-bar "x" — it's hidden and
+        # reused by plugin.py's _toggle_dock — so the store connection must
+        # stay open here (see shutdown() for the real teardown).
         self.pixel_button.setChecked(False)
+        self._remove_markers(keep_pins=False)
         super().closeEvent(event)
 
     def shutdown(self) -> None:
-        """Real teardown, called once from ``plugin.py``'s ``unload()`` —
-        unlike :meth:`closeEvent`, which fires on every dock close/hide and
-        must not touch the store (see its docstring)."""
+        """Real teardown, called once from ``plugin.py``'s ``unload()``."""
 
+        try:
+            QgsProject.instance().layersRemoved.disconnect(self._on_layers_removed)
+        except Exception:  # noqa: BLE001
+            pass
+        self._remove_markers(keep_pins=False)
         if self._pixel_tool is not None:
             self._iface.mapCanvas().unsetMapTool(self._pixel_tool)
             self._pixel_tool = None

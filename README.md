@@ -16,13 +16,33 @@ imagery, research-grade pre-processing, and ML-ready dataset export.
   ViewSpecPro/Indico text exports.
 - **Spatial linkage** — a 3-step wizard matches sample codes to features in
   any QGIS vector layer, and can add a styled point layer to the map.
-- **Image-pixel interaction** — click a hyperspectral/multispectral raster
-  pixel to plot its spectrum, ranked against the current library (or all
-  libraries) by spectral angle, correlation, RMSE or spectral information
-  divergence. Works in any project CRS; wavelengths come from the raster's
-  own metadata, or from a sensor profile recognised by band count
-  (Sentinel-2 L1C/L2A, Landsat 8/9). For a known sensor, library spectra are
-  convolved to its bands before comparison.
+- **Pick pixel, from any image** — click a pixel of any raster QGIS can
+  open to plot its spectrum. Supported inputs:
+  - hyperspectral: ENVI, EnMAP/EMIT/PRISMA GeoTIFF, NetCDF cubes;
+  - multispectral stacks, including per-band files: Landsat
+    `…_SR_B4.TIF` and Sentinel-2 `…_B04_10m.jp2` are assembled into one
+    spectrum automatically;
+  - drone cameras, RGB photos and orthomosaics;
+  - JPEG2000, GeoPackage, VRT, ERDAS IMG and COGs.
+
+  The spectrum is ranked against the current library (or all libraries) by
+  spectral angle, correlation, RMSE or spectral information divergence. For
+  a known sensor, library spectra are first convolved to the raster's own
+  bands.
+  - **Wavelengths** come from the file's metadata (GDAL IMAGERY, ENVI,
+    SENTINEL2 driver, NetCDF wavelength dimensions), band names, sensor band
+    codes (`B04`, `B8A`, `SR_B4`), RGB colour bands, or 20+ built-in sensor
+    profiles. Alpha bands and ENVI bad bands are excluded.
+  - **Reflectance scaling** is decided once per layer: from file metadata,
+    ENVI scale factors, or product rules (Landsat C2 L2; Sentinel-2 L2A
+    baseline 04+, with the −1000 offset verified against the data).
+  - **Raster settings** override any of this per layer, and are saved in
+    the QGIS project.
+  - Average 1×1, 3×3 or 5×5 windows (plotted with a ±1σ envelope), **pin**
+    pixels to compare them, see **spectral indices** (NDVI, NDWI, NDMI, NBR,
+    BSI, NDSI, CAI, red-edge position, ExG/VARI) with a sample-type
+    suggestion, and **save pixels to a library** with their location, to
+    build image-endmember or training libraries.
 - **Pre-processing** — sensor bandpass resampling by spectral-response
   integration (Sentinel-2, Landsat 8/9, EnMAP, PRISMA, EMIT, or your own
   custom sensor profile), continuum
@@ -50,6 +70,36 @@ imagery, research-grade pre-processing, and ML-ready dataset export.
   physically-plausible synthetic spectra (see
   `spectral_library_manager/core/examples.py` for exactly what that means
   and why) so there's something to explore immediately.
+
+## Interface
+
+The dock adapts to its width:
+
+- **wide:** three columns (libraries | spectra | plot);
+- **medium:** two columns;
+- **narrow:** a stacked side panel with an icon-only toolbar.
+
+The plot shows the spectral regions (VIS/NIR/SWIR), a visible-light colour
+strip and the atmospheric water-vapour bands, and reads out every curve
+under the mouse. It offers reflectance, continuum-removed, normalized and
+first-derivative views, and copies, saves (PNG/SVG/PDF) or exports the
+plotted values as CSV. It follows QGIS's light or dark theme.
+
+## Tested on real data
+
+Version 1.5.0 was exercised end to end inside QGIS 4.0.3 with:
+
+- **Soil:** 40 OSSL VisNIR lab spectra (KSSL and ICRAF-ISRIC). All 40 were
+  suggested as soil.
+- **Hyperspectral imagery:** an EnMAP L2A scene of Potsdam (DLR, 24 Jul
+  2022) with land-cover-labelled ground points. Image endmembers were saved
+  and used to classify held-out pixels by SAM.
+- **Multispectral imagery:** a Sentinel-2 L2A scene of California's Central
+  Valley (29 Jul 2024), as a stacked GeoTIFF and as per-band product files.
+  Both read the same reflectance, and bare fields matched real ICRAF soil
+  spectra.
+
+See `CHANGELOG.md` for the findings this produced.
 
 ## Installing into QGIS
 

@@ -23,8 +23,8 @@ _QSS_PATH = os.path.join(_PLUGIN_DIR, "resources", "style.qss")
 # Palette used consistently across widgets built in Python (QSS covers
 # structural/button styling; these are for plot colors, chip accents, etc.
 # that Python code sets directly).
-TEAL = "#00695c"
-TEAL_LIGHT = "#26a69a"
+TEAL = "#0f766e"
+TEAL_LIGHT = "#0d9488"
 BLUE = "#1565c0"
 PURPLE = "#6a1b9a"
 SLATE = "#455a64"
@@ -79,4 +79,30 @@ def apply_stylesheet(widget: QWidget) -> None:
 
     qss = _load_qss()
     if qss:
-        widget.setStyleSheet(qss)
+        widget.setStyleSheet(qss + _muted_text_rules())
+
+
+def muted_text_color() -> str:
+    """Secondary-text colour: 60 % text over 40 % base of the active
+    palette. No single palette role reads well in both QGIS's light and
+    dark themes (``mid`` is too faint on light, ``dark`` invisible on dark)."""
+
+    try:
+        from qgis.PyQt.QtGui import QPalette
+        from qgis.PyQt.QtWidgets import QApplication
+
+        palette = QApplication.palette()
+        text = palette.color(QPalette.ColorRole.WindowText)
+        base = palette.color(QPalette.ColorRole.Window)
+        mix = [round(0.6 * t + 0.4 * b) for t, b in zip(text.getRgb()[:3], base.getRgb()[:3])]
+        return "#{:02x}{:02x}{:02x}".format(*mix)
+    except Exception:  # noqa: BLE001 - never block styling
+        return "#6b7280"
+
+
+def _muted_text_rules() -> str:
+    color = muted_text_color()
+    return (
+        "\nQLabel#FieldHint, QLabel#HeaderCounts, QLabel#EmptyStateBody, QLabel#PanelHeaderSubtitle "
+        f"{{ color: {color}; }}\n"
+    )

@@ -1,37 +1,36 @@
-"""Extracts a spectrum from a raster layer at a map point — the "click a
-hyperspectral/multispectral pixel to plot its spectrum" feature.
+"""Reads spectra from raster layers of any format QGIS can open. This is
+the "click a pixel to plot its spectrum" feature.
 
-Band wavelengths are recovered, in order of preference, from:
+It works in three steps:
 
-1. GDAL band metadata — the standard ``IMAGERY`` domain
-   (``CENTRAL_WAVELENGTH_UM`` / ``FWHM_UM``, written by GDAL >= 3.10 and by
-   EMIT/EnMAP/PRISMA converters), or ENVI-style ``wavelength`` /
-   ``wavelength_units`` / ``fwhm`` items.
-2. Band names/descriptions that embed a wavelength (GDAL's ENVI driver
-   writes descriptions like ``"Band 1 (450.000000 Nanometers)"``).
-3. An explicit :class:`~..core.models.SensorProfile` supplied by the caller
-   (e.g. "Sentinel-2 MSI L2A" for a stacked multispectral raster with no
-   embedded wavelength metadata) — see :func:`candidate_sensors`.
+1. :func:`describe_raster` collects the raw band metadata of a layer from
+   GDAL (any GDAL format: GeoTIFF/COG, ENVI, ERDAS IMG, JPEG2000, NetCDF,
+   HDF5, GeoPackage, VRT, PNG/JPEG with world files, ...). Non-GDAL
+   providers (WCS, virtual rasters, ...) are described from the QGIS
+   provider alone.
+2. :func:`analyse_layer` decides which bands are spectral, their
+   wavelengths and the reflectance scaling. The pure rules live in
+   :mod:`..core.raster_metadata`. Per-band file scenes (Landsat
+   ``..._SR_B4.TIF``, Sentinel-2 ``..._B04_10m.jp2``) loaded as separate
+   layers are assembled into one spectrum. Settings the user saved for a
+   layer (sensor, band wavelengths, included bands, scaling) are stored as
+   layer custom properties, so they travel with the QGIS project.
+3. :func:`extract_pixel` reads a 1×1, 3×3 or 5×5 pixel window through the
+   provider (``QgsRasterDataProvider.block``), with no-data masked. It
+   returns the window mean and standard deviation per band.
 
-If none is available, extraction fails loudly rather than silently
-plotting a spectrum against a meaningless 1..N band-index axis.
-
-The clicked point arrives in the *map canvas* CRS and is transformed to the
-raster's own CRS before sampling — otherwise any project whose CRS differs
-from the raster's (e.g. a UTM Sentinel-2 scene in a Web-Mercator project)
-would sample the wrong pixel, or none at all.
-
-Integer-coded reflectance (e.g. Sentinel-2/Landsat digital numbers with no
-GDAL scale metadata) is detected and rescaled to 0-1 so it can be compared
-with library reflectance; the applied factor is recorded in the spectrum's
-``instrument`` field. Rasters that *do* carry GDAL scale/offset metadata are
-already rescaled by QGIS itself.
+The clicked point arrives in the map canvas CRS and is transformed to each
+layer's own CRS. QGIS already applies GDAL scale/offset metadata to the
+values it returns, so the plugin only adds scaling the file does not
+document.
 """
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass
+import json
+import math
+import os
+from dataclasses import dataclass, field
 
 import numpy as np
 from qgis.core import (
@@ -42,149 +41,515 @@ from qgis.core import (
     QgsProject,
     QgsRaster,
     QgsRasterLayer,
+    QgsRectangle,
 )
 
+from ..core import raster_metadata as rm
 from ..core.models import SensorBand, SensorProfile, Spectrum
 from ..core.sensors import sensors_with_band_count
 
-_WAVELENGTH_IN_NAME_RE = re.compile(
-    r"([0-9]+(?:\.[0-9]+)?)\s*(nanometers?|nanometres?|nm|micrometers?|micrometres?|microns?|um|µm)\b",
-    re.IGNORECASE,
-)
+SETTINGS_PROPERTY = "spectral_manager/raster_settings"
 
-try:
-    # QGIS 3.28+/4: Qgis.RasterIdentifyFormat.Value (scoped enum).
+try:  # QGIS 3.28+/4: scoped enum
     _IDENTIFY_FORMAT_VALUE = Qgis.RasterIdentifyFormat.Value
-except AttributeError:  # pragma: no cover - older API fallback
+except AttributeError:  # pragma: no cover - older API
     _IDENTIFY_FORMAT_VALUE = QgsRaster.IdentifyFormatValue
 
 
-@dataclass(frozen=True)
-class BandWavelengths:
-    """Per-band center wavelengths (nm) read from a raster, plus FWHMs when
-    the raster documents them, and where the values came from."""
+class NeedsBandWavelengths(ValueError):
+    """The raster documents no wavelengths: the user must name its sensor
+    or type the band wavelengths (see the Raster settings dialog)."""
 
-    centers_nm: tuple[float, ...]
-    fwhms_nm: tuple[float, ...] | None
-    source: str
-
-    def as_sensor(self, label: str) -> SensorProfile | None:
-        """A sensor profile built from the raster's own band metadata — lets
-        library spectra be convolved to *this* raster's bands (only when
-        FWHMs are known)."""
-
-        if self.fwhms_nm is None:
-            return None
-        bands = tuple(
-            SensorBand(index=i, name=f"band_{i + 1}", center_nm=c, fwhm_nm=f)
-            for i, (c, f) in enumerate(zip(self.centers_nm, self.fwhms_nm))
+    def __init__(self, layer_name: str, n_bands: int, candidates: list[SensorProfile]):
+        self.layer_name = layer_name
+        self.n_bands = n_bands
+        self.candidates = candidates
+        super().__init__(
+            f"“{layer_name}” has {n_bands} spectral bands but no wavelength metadata — "
+            "choose its sensor or enter the band wavelengths in Raster settings"
         )
-        return SensorProfile(key="raster", label=label, bands=bands)
 
 
-def _unit_scale(unit: str | None, value: float) -> float:
-    u = (unit or "").strip().lower()
-    if u.startswith(("micro", "um", "µm")):
-        return 1000.0
-    if u.startswith(("nano", "nm")):
-        return 1.0
-    return 1000.0 if value < 30.0 else 1.0  # unit missing: infer from magnitude
+# --------------------------------------------------------------------------- per-layer user settings
 
 
-def _gdal_band_wavelengths(layer: QgsRasterLayer) -> BandWavelengths | None:
-    """Reads wavelengths from GDAL band metadata, if this is a GDAL layer."""
+@dataclass
+class RasterSettings:
+    """What the user decided for one layer. It is saved in the layer's
+    custom properties, so it is stored in the .qgz project."""
 
+    sensor_key: str | None = None  # a built-in or custom sensor labelling the bands
+    centers_nm: list[float] | None = None  # explicit per-spectral-band wavelengths ("custom")
+    fwhms_nm: list[float] | None = None
+    excluded_bands: list[int] = field(default_factory=list)  # 1-based band numbers the user switched off
+    scale_factor: float | None = None  # manual scaling; None = automatic
+    scale_offset: float = 0.0
+
+    def to_json(self) -> str:
+        return json.dumps(self.__dict__)
+
+    @classmethod
+    def from_json(cls, text: str | None) -> "RasterSettings":
+        if not text:
+            return cls()
+        try:
+            data = json.loads(text)
+        except (TypeError, ValueError):
+            return cls()
+        known = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
+        try:
+            return cls(**known)
+        except TypeError:
+            return cls()
+
+    @property
+    def is_empty(self) -> bool:
+        return self == RasterSettings()
+
+
+def load_settings(layer: QgsRasterLayer) -> RasterSettings:
+    try:
+        return RasterSettings.from_json(layer.customProperty(SETTINGS_PROPERTY, ""))
+    except Exception:  # noqa: BLE001 - a corrupt property must never block picking
+        return RasterSettings()
+
+
+def save_settings(layer: QgsRasterLayer, settings: RasterSettings) -> None:
+    if settings.is_empty:
+        layer.removeCustomProperty(SETTINGS_PROPERTY)
+    else:
+        layer.setCustomProperty(SETTINGS_PROPERTY, settings.to_json())
+
+
+# --------------------------------------------------------------------------- describing a layer
+
+
+def _gdal_source(layer: QgsRasterLayer) -> str:
+    return layer.dataProvider().dataSourceUri().split("|")[0]
+
+
+def describe_raster(layer: QgsRasterLayer) -> rm.RasterDescription:
+    """Raw band metadata of ``layer`` (see :class:`core.raster_metadata.RasterDescription`)."""
+
+    provider = layer.dataProvider()
+    n = provider.bandCount()
+    bands = []
+    for b in range(1, n + 1):
+        bands.append(
+            rm.BandInfo(
+                number=b,
+                name=layer.bandName(b) or "",
+                description=provider.bandDescription(b) if hasattr(provider, "bandDescription") else "",
+                color_interp=_qgis_color_interp_name(provider, b),
+            )
+        )
+    desc = rm.RasterDescription(bands=bands, data_type=_data_type_name(provider), source=layer.source())
     if layer.providerType() != "gdal":
-        return None
+        return desc
     try:
         from osgeo import gdal
-    except ImportError:  # pragma: no cover - GDAL always ships with QGIS
-        return None
-    source = layer.dataProvider().dataSourceUri().split("|")[0]
+
+        with _quiet_gdal(gdal):
+            ds = gdal.Open(_gdal_source(layer))
+    except Exception:  # noqa: BLE001 - not readable by bare GDAL: keep the provider-only description
+        return desc
+    if ds is None or ds.RasterCount != n:
+        return desc
+    desc.dataset_metadata = dict(ds.GetMetadata() or {})
+    domains = ds.GetMetadataDomainList() or []
+    if "ENVI" in domains:
+        desc.envi = dict(ds.GetMetadata("ENVI") or {})
+    for info in bands:
+        band = ds.GetRasterBand(info.number)
+        info.metadata = dict(band.GetMetadata() or {})
+        info.imagery = dict(band.GetMetadata("IMAGERY") or {})
+        info.description = band.GetDescription() or info.description
+        info.color_interp = gdal.GetColorInterpretationName(band.GetColorInterpretation()) or info.color_interp
+        info.scale = band.GetScale() if band.GetScale() is not None else 1.0
+        info.offset = band.GetOffset() if band.GetOffset() is not None else 0.0
+    desc.data_type = gdal.GetDataTypeName(ds.GetRasterBand(1).DataType) or desc.data_type
+    return desc
+
+
+class _quiet_gdal:
+    """Suppresses GDAL's stderr chatter while probing (restores state)."""
+
+    def __init__(self, gdal):
+        self._gdal = gdal
+
+    def __enter__(self):
+        self._gdal.PushErrorHandler("CPLQuietErrorHandler")
+        return self
+
+    def __exit__(self, *exc):
+        self._gdal.PopErrorHandler()
+        return False
+
+
+_COLOR_INTERP_NAMES = {
+    "GrayIndex": "Gray", "PaletteIndex": "Palette", "RedBand": "Red", "GreenBand": "Green",
+    "BlueBand": "Blue", "AlphaBand": "Alpha",
+}
+
+
+def _qgis_color_interp_name(provider, band: int) -> str:
     try:
-        ds = gdal.Open(source)
-    except Exception:  # noqa: BLE001 - unreadable by bare GDAL: fall back to band names
-        return None
-    if ds is None:
-        return None
+        value = provider.colorInterpretation(band)
+        name = getattr(value, "name", None) or str(value).split(".")[-1]
+        return _COLOR_INTERP_NAMES.get(name, name)
+    except Exception:  # noqa: BLE001
+        return "Undefined"
 
-    centers: list[float] = []
-    fwhms: list[float] = []
-    for i in range(1, ds.RasterCount + 1):
-        band = ds.GetRasterBand(i)
-        imagery = band.GetMetadata("IMAGERY") or {}
-        default = {k.lower(): v for k, v in (band.GetMetadata() or {}).items()}
-        center = fwhm = None
-        if "CENTRAL_WAVELENGTH_UM" in imagery:
-            center = float(imagery["CENTRAL_WAVELENGTH_UM"]) * 1000.0
-            if "FWHM_UM" in imagery:
-                fwhm = float(imagery["FWHM_UM"]) * 1000.0
-        elif "wavelength" in default:
-            try:
-                raw = float(default["wavelength"])
-            except ValueError:
-                return None
-            scale = _unit_scale(default.get("wavelength_units"), raw)
-            center = raw * scale
-            if "fwhm" in default:
-                try:
-                    fwhm = float(default["fwhm"]) * scale
-                except ValueError:
-                    fwhm = None
-        if center is None:
+
+_QGIS_DATA_TYPES = {
+    "Byte": "Byte", "Int8": "Int8", "UInt16": "UInt16", "Int16": "Int16", "UInt32": "UInt32", "Int32": "Int32",
+    "Float32": "Float32", "Float64": "Float64",
+}
+
+
+def _data_type_name(provider) -> str:
+    try:
+        value = provider.dataType(1)
+        name = getattr(value, "name", None) or str(value).split(".")[-1]
+        return _QGIS_DATA_TYPES.get(name, "Float32")
+    except Exception:  # noqa: BLE001
+        return "Float32"
+
+
+# --------------------------------------------------------------------------- the spectral layout of a layer
+
+
+@dataclass
+class Channel:
+    """One spectral band: which layer/band it is read from and its wavelength."""
+
+    layer: QgsRasterLayer
+    band: int
+    center_nm: float
+    fwhm_nm: float | None
+    name: str
+
+
+@dataclass
+class RasterSpectralSource:
+    """Everything needed to turn a click into a spectrum for one layer
+    (or for one per-band-file scene)."""
+
+    anchor: QgsRasterLayer
+    label: str
+    channels: list[Channel]
+    wavelength_source: str
+    scaling: rm.Scaling
+    notes: list[str] = field(default_factory=list)
+    sensor: SensorProfile | None = None  # the profile that labelled the bands, if any
+    is_scene: bool = False
+    n_raster_bands: int = 0
+    excluded: list[int] = field(default_factory=list)  # band numbers not used (alpha, bad, user-excluded)
+
+    @property
+    def centers_nm(self) -> tuple[float, ...]:
+        return tuple(c.center_nm for c in self.channels)
+
+    @property
+    def layer_ids(self) -> list[str]:
+        return list(dict.fromkeys(c.layer.id() for c in self.channels))
+
+    def as_sensor(self) -> SensorProfile | None:
+        """A sensor profile from this raster's own bands, for convolving
+        library spectra to them. Only available when every band's FWHM is
+        known."""
+
+        if self.sensor is not None and len(self.sensor.bands) == len(self.channels):
+            return self.sensor
+        if any(c.fwhm_nm is None or not c.fwhm_nm > 0 for c in self.channels):
             return None
-        centers.append(center)
-        fwhms.append(fwhm if fwhm and fwhm > 0 else float("nan"))
+        bands = tuple(
+            SensorBand(index=i, name=c.name or f"band_{c.band}", center_nm=c.center_nm, fwhm_nm=float(c.fwhm_nm))
+            for i, c in enumerate(self.channels)
+        )
+        return SensorProfile(key=f"raster:{self.anchor.id()}", label=self.label, bands=bands)
 
-    if not centers:
-        return None
-    has_fwhm = all(np.isfinite(fwhms))
-    return BandWavelengths(tuple(centers), tuple(fwhms) if has_fwhm else None, "band metadata")
-
-
-def _band_name_wavelengths(layer: QgsRasterLayer) -> BandWavelengths | None:
-    provider = layer.dataProvider()
-    centers = []
-    for b in range(1, provider.bandCount() + 1):
-        names = [layer.bandName(b)]
-        if hasattr(provider, "bandDescription"):
-            names.append(provider.bandDescription(b))
-        match = None
-        for name in names:
-            match = _WAVELENGTH_IN_NAME_RE.search(name or "")
-            if match:
-                break
-        if not match:
-            return None
-        value = float(match.group(1))
-        unit = match.group(2).lower()
-        if unit.startswith(("micro", "um", "µm")):
-            value *= 1000.0
-        centers.append(value)
-    return BandWavelengths(tuple(centers), None, "band names") if centers else None
-
-
-def read_band_wavelengths(layer: QgsRasterLayer) -> BandWavelengths | None:
-    """Per-band wavelengths from the raster's own metadata, or ``None``.
-    Returns ``None`` (rather than a partial/guessed list) unless *every*
-    band yields a wavelength, since a mixed axis would silently corrupt
-    every downstream plot/comparison."""
-
-    return _gdal_band_wavelengths(layer) or _band_name_wavelengths(layer)
-
-
-def guess_band_wavelengths_nm(layer: QgsRasterLayer) -> tuple[float, ...] | None:
-    """Backwards-compatible shortcut: just the center wavelengths."""
-
-    found = read_band_wavelengths(layer)
-    return found.centers_nm if found else None
+    def summary(self) -> str:
+        parts = [f"{len(self.channels)} bands", f"{self.channels[0].center_nm:.0f}–{self.channels[-1].center_nm:.0f} nm"]
+        parts.append(f"wavelengths: {self.wavelength_source}")
+        if self.scaling.note:
+            parts.append(self.scaling.note)
+        return " · ".join(parts)
 
 
 def candidate_sensors(layer: QgsRasterLayer, custom: list[SensorProfile] | None = None) -> list[SensorProfile]:
-    """Sensor profiles whose band count matches the raster's — the only
-    ones that can label its bands."""
+    """Sensor profiles whose band count matches the layer's spectral bands
+    (alpha and bad bands excluded)."""
 
-    return sensors_with_band_count(layer.dataProvider().bandCount(), custom)
+    desc = describe_raster(layer)
+    mask, _notes = rm.spectral_band_mask(desc)
+    return sensors_with_band_count(sum(mask), custom)
+
+
+def _sample_values(layer: QgsRasterLayer, bands: list[int], size: int = 64) -> list[float]:
+    """A decimated read of up to three bands over the whole layer, used to
+    infer undocumented scaling from the value range."""
+
+    provider = layer.dataProvider()
+    extent = layer.extent()
+    picks = [bands[0], bands[len(bands) // 2], bands[-1]] if len(bands) >= 3 else list(bands)
+    values: list[float] = []
+    for b in dict.fromkeys(picks):
+        try:
+            block = provider.block(b, extent, size, size)
+            arr = _block_to_array(block, size, size)
+        except Exception:  # noqa: BLE001
+            continue
+        values.extend(float(x) for x in arr[np.isfinite(arr)].ravel())
+    return values
+
+
+def _custom_sensor(key: str | None, custom: list[SensorProfile]) -> SensorProfile | None:
+    if not key:
+        return None
+    from ..core.sensors import BUILTIN_SENSORS
+
+    if key in BUILTIN_SENSORS:
+        return BUILTIN_SENSORS[key]
+    return next((s for s in custom if s.key == key), None)
+
+
+def analyse_layer(
+    layer: QgsRasterLayer,
+    *,
+    settings: RasterSettings | None = None,
+    custom_sensors: list[SensorProfile] | None = None,
+    project_layers: list[QgsRasterLayer] | None = None,
+) -> RasterSpectralSource:
+    """Works out how to read spectra from ``layer``.
+
+    Raises :class:`NeedsBandWavelengths` when the raster documents no
+    wavelengths and no saved settings say what its bands are, and
+    ``ValueError`` (with a user-facing message) for rasters that cannot
+    carry a spectrum (paletted/classified images, a single band that is not
+    part of a recognised per-band scene)."""
+
+    settings = settings if settings is not None else load_settings(layer)
+    custom = list(custom_sensors or [])
+    desc = describe_raster(layer)
+    if not desc.bands:
+        raise ValueError(f"“{layer.name()}” has no bands")
+    if rm.is_palette_image(desc):
+        raise ValueError(
+            f"“{layer.name()}” is a paletted (classified) image — its pixel values are class codes, not a spectrum"
+        )
+    mask, notes = rm.spectral_band_mask(desc)
+    # Wavelengths are assigned to the automatically detected spectral bands
+    # (alpha and ENVI bad bands removed); bands the user switched off are
+    # dropped only afterwards, so a sensor profile still matches its count.
+    spectral = [b.number for b, keep in zip(desc.bands, mask) if keep]
+
+    if len(desc.bands) == 1 and not settings.centers_nm:
+        scene = _assemble_scene(layer, desc, project_layers, settings)
+        if scene is not None:
+            return scene
+        raise ValueError(
+            f"“{layer.name()}” is a single-band raster. Load the scene's other band files as layers too "
+            "(Landsat …_SR_B1…B7.TIF or Sentinel-2 …_B02…B12.jp2 are assembled automatically), or use a "
+            "multi-band image"
+        )
+    if len(spectral) < 2:
+        raise ValueError(f"“{layer.name()}” has fewer than 2 usable spectral bands")
+
+    assigned = _assign_wavelengths(desc, spectral, settings, custom)
+    if assigned is None:
+        raise NeedsBandWavelengths(layer.name(), len(spectral), sensors_with_band_count(len(spectral), custom))
+    centers, fwhms, names, source, sensor = assigned
+
+    channels = [
+        Channel(layer=layer, band=b, center_nm=c, fwhm_nm=f, name=n)
+        for b, c, f, n in zip(spectral, centers, fwhms, names)
+    ]
+    user_excluded = sorted(set(settings.excluded_bands) & set(spectral))
+    if user_excluded:
+        channels = [c for c in channels if c.band not in user_excluded]
+        notes.append(f"{len(user_excluded)} band{'s' if len(user_excluded) != 1 else ''} switched off in Raster settings")
+        if len(channels) < 2:
+            raise ValueError(f"“{layer.name()}”: fewer than 2 bands are switched on in Raster settings")
+    channels.sort(key=lambda ch: ch.center_nm)
+    _check_unique_wavelengths(channels, layer.name())
+    scaling = _scaling_for(layer, desc, spectral, settings)
+    return RasterSpectralSource(
+        anchor=layer,
+        label=layer.name(),
+        channels=channels,
+        wavelength_source=source,
+        scaling=scaling,
+        notes=notes,
+        sensor=sensor if not user_excluded else None,
+        n_raster_bands=len(desc.bands),
+        excluded=sorted({b.number for b, keep in zip(desc.bands, mask) if not keep} | set(user_excluded)),
+    )
+
+
+@dataclass
+class LayerInspection:
+    """What the Raster settings dialog shows about a layer before any user setting."""
+
+    desc: rm.RasterDescription
+    driver: str
+    spectral_bands: list[int]  # after automatic exclusions
+    auto_excluded: dict[int, str]  # band number -> reason
+    auto_wavelengths: rm.WavelengthResult | None  # for spectral_bands only
+    auto_scaling: rm.Scaling
+    candidates: list[SensorProfile]
+
+
+def inspect_layer(layer: QgsRasterLayer, custom_sensors: list[SensorProfile] | None = None) -> LayerInspection:
+    desc = describe_raster(layer)
+    mask, _notes = rm.spectral_band_mask(desc)
+    alpha = {b.number for b in desc.bands if b.color_interp.lower() == "alpha"}
+    good = rm.good_band_flags(desc)
+    excluded = {}
+    for b, keep, g in zip(desc.bands, mask, good):
+        if not keep:
+            excluded[b.number] = "alpha (transparency)" if b.number in alpha else ("bad band (ENVI bbl)" if not g else "excluded")
+    spectral = [b.number for b, keep in zip(desc.bands, mask) if keep]
+    found = rm.resolve_wavelengths(desc)
+    auto = None
+    if found is not None:
+        auto = rm.WavelengthResult(
+            tuple(found.centers_nm[b - 1] for b in spectral),
+            tuple(found.fwhms_nm[b - 1] for b in spectral) if found.fwhms_nm else None,
+            found.source,
+        )
+    else:
+        rgb = _rgb_bands(desc, spectral)
+        if rgb is not None:
+            auto = rm.WavelengthResult(tuple(rgb[0]), tuple(rgb[1]), "RGB colour bands (approximate camera response)")
+    driver = layer.providerType()
+    if driver == "gdal":
+        try:
+            from osgeo import gdal
+
+            with _quiet_gdal(gdal):
+                ds = gdal.Open(_gdal_source(layer))
+            if ds is not None and ds.GetDriver() is not None:
+                driver = ds.GetDriver().LongName or ds.GetDriver().ShortName
+        except Exception:  # noqa: BLE001
+            pass
+    scaling = _scaling_for(layer, desc, spectral or [1], RasterSettings())
+    return LayerInspection(
+        desc=desc,
+        driver=driver,
+        spectral_bands=spectral,
+        auto_excluded=excluded,
+        auto_wavelengths=auto,
+        auto_scaling=scaling,
+        candidates=sensors_with_band_count(len(spectral), custom_sensors),
+    )
+
+
+def _assign_wavelengths(desc: rm.RasterDescription, spectral: list[int], settings: RasterSettings, custom: list[SensorProfile]):
+    """``(centers, fwhms, names, source, sensor)`` for the ``spectral``
+    bands, or ``None``. In order: wavelengths typed in Raster settings, the
+    sensor chosen there, the file's own metadata, then RGB colour bands."""
+
+    n = len(spectral)
+    names = [_band_label(desc.bands[b - 1]) for b in spectral]
+    if settings.centers_nm and len(settings.centers_nm) == n:
+        fw = settings.fwhms_nm or []
+        fwhms = [float(f) if f else None for f in fw] if len(fw) == n else [None] * n
+        return [float(c) for c in settings.centers_nm], fwhms, names, "entered in Raster settings", None
+    if settings.sensor_key:
+        sensor = _custom_sensor(settings.sensor_key, custom)
+        if sensor is not None and sensor.n_bands == n:
+            return list(sensor.centers_nm), list(sensor.fwhms_nm), list(sensor.band_names), sensor.label, sensor
+    found = rm.resolve_wavelengths(desc)
+    if found is not None:
+        centers = [found.centers_nm[b - 1] for b in spectral]
+        fwhms = [found.fwhms_nm[b - 1] for b in spectral] if found.fwhms_nm else [None] * n
+        return centers, fwhms, names, found.source, None
+    rgb = _rgb_bands(desc, spectral)
+    if rgb is not None:
+        return rgb[0], rgb[1], rgb[2], "RGB colour bands (approximate camera response)", None
+    return None
+
+
+def _rgb_bands(desc: rm.RasterDescription, spectral: list[int]):
+    """Photos and orthomosaics tag their bands Red/Green/Blue (in any
+    order): place them at the RGB-camera profile's approximate centres."""
+
+    from ..core.sensors import BUILTIN_SENSORS
+
+    camera = {b.name: b for b in BUILTIN_SENSORS["rgb_camera"].bands}
+    interps = [desc.bands[b - 1].color_interp.lower() for b in spectral]
+    if sorted(interps) != ["blue", "green", "red"]:
+        return None
+    bands = [camera[i] for i in interps]
+    return [b.center_nm for b in bands], [b.fwhm_nm for b in bands], [b.name for b in bands]
+
+
+def _band_label(band: rm.BandInfo) -> str:
+    text = band.description or band.name.split(":", 1)[-1].strip()
+    return text or f"Band {band.number}"
+
+
+def _check_unique_wavelengths(channels: list[Channel], name: str) -> None:
+    for a, b in zip(channels, channels[1:]):
+        if not b.center_nm > a.center_nm:
+            raise ValueError(
+                f"“{name}”: two bands share the wavelength {a.center_nm:g} nm — fix the band wavelengths in Raster settings"
+            )
+
+
+def _scaling_for(layer, desc: rm.RasterDescription, spectral: list[int], settings: RasterSettings) -> rm.Scaling:
+    if settings.scale_factor is not None:
+        return rm.Scaling(
+            float(settings.scale_factor), float(settings.scale_offset or 0.0),
+            f"× {settings.scale_factor:g}" + (f" {settings.scale_offset:+g}" if settings.scale_offset else "") + " (set in Raster settings)",
+        )
+    documented = rm.scaling_from_metadata(desc)
+    if documented is not None:
+        if documented.offset < 0:
+            return rm.verify_offset(documented, _sample_values(layer, spectral))
+        return documented
+    return rm.decide_scaling(desc, _sample_values(layer, spectral))
+
+
+def _assemble_scene(layer, desc, project_layers, settings) -> RasterSpectralSource | None:
+    layers = [l for l in (project_layers or []) if isinstance(l, QgsRasterLayer) and l.isValid()]
+    if layer not in layers:
+        layers.append(layer)
+    by_source = {}
+    for lyr in layers:
+        if lyr.dataProvider().bandCount() == 1:
+            by_source.setdefault(lyr.source(), lyr)
+    grouped = rm.group_scene_files(layer.source(), list(by_source))
+    if len(grouped) < 2:
+        return None
+    channels = [
+        Channel(layer=by_source[path], band=1, center_nm=band.center_nm, fwhm_nm=band.fwhm_nm, name=band.name)
+        for path, band in grouped
+    ]
+    scene = rm.parse_scene_band_file(layer.source())
+    label = (scene.scene_label or scene.scene_key) if scene else layer.name()
+    scaling = _scaling_for(layer, desc, [1], settings)
+    family = "Landsat" if _is_landsat(grouped) else "Sentinel-2"
+    return RasterSpectralSource(
+        anchor=layer,
+        label=f"{label} ({len(channels)} band files)",
+        channels=channels,
+        wavelength_source=f"{family} band files",
+        scaling=scaling,
+        notes=[f"assembled from {len(channels)} single-band layers"],
+        is_scene=True,
+        n_raster_bands=len(channels),
+    )
+
+
+def _is_landsat(grouped) -> bool:
+    from ..core.sensors import landsat_family
+
+    return any(landsat_family(os.path.basename(p)) for p, _b in grouped)
+
+
+# --------------------------------------------------------------------------- reading pixels
 
 
 def to_layer_crs(layer: QgsRasterLayer, point: QgsPointXY, point_crs: QgsCoordinateReferenceSystem | None) -> QgsPointXY:
@@ -194,46 +559,198 @@ def to_layer_crs(layer: QgsRasterLayer, point: QgsPointXY, point_crs: QgsCoordin
     return transform.transform(QgsPointXY(point))
 
 
-def extract_pixel_values(layer: QgsRasterLayer, point: QgsPointXY) -> dict[int, float]:
-    """Per-band values at ``point`` (in the layer's own CRS), skipping
-    no-data bands. Raises if the point falls outside the raster extent."""
+def to_wgs84(point: QgsPointXY, crs: QgsCoordinateReferenceSystem | None) -> tuple[float, float] | None:
+    """``(lon, lat)`` of ``point`` given in ``crs``, or ``None``."""
 
-    if not layer.extent().contains(point):
+    try:
+        if crs is None or not crs.isValid():
+            return None
+        wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+        p = QgsPointXY(point) if crs == wgs84 else QgsCoordinateTransform(crs, wgs84, QgsProject.instance()).transform(QgsPointXY(point))
+        if math.isfinite(p.x()) and math.isfinite(p.y()) and -180.0 <= p.x() <= 180.0 and -90.0 <= p.y() <= 90.0:
+            return p.x(), p.y()
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _has_size(provider) -> bool:
+    try:
+        caps = provider.capabilities()
+        flag = getattr(getattr(Qgis, "RasterInterfaceCapability", None), "Size", None)
+        if flag is None:
+            flag = getattr(type(provider), "Size", None)
+        return bool(caps & flag) and provider.xSize() > 0 and provider.ySize() > 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _block_to_array(block, rows: int, cols: int) -> np.ndarray:
+    """A ``(rows, cols)`` float array with no-data as NaN."""
+
+    if block is None or not block.isValid():
+        return np.full((rows, cols), np.nan)
+    if hasattr(block, "as_numpy"):
+        try:
+            arr = block.as_numpy(use_masking=True)
+            if isinstance(arr, np.ma.MaskedArray):
+                return arr.astype(np.float64).filled(np.nan)
+            return np.asarray(arr, dtype=np.float64)
+        except Exception:  # noqa: BLE001 - fall back to the per-cell API
+            pass
+    out = np.full((rows, cols), np.nan)
+    for r in range(rows):
+        for c in range(cols):
+            if not block.isNoData(r, c):
+                out[r, c] = block.value(r, c)
+    return out
+
+
+@dataclass(frozen=True)
+class PixelPosition:
+    row: int
+    col: int
+
+
+def read_window(layer: QgsRasterLayer, point: QgsPointXY, bands: list[int], size: int = 1) -> tuple[np.ndarray, PixelPosition | None]:
+    """Values of ``bands`` in a ``size`` × ``size`` window centred on the
+    pixel containing ``point`` (in the layer's CRS): shape
+    ``(len(bands), n_pixels)``, no-data as NaN. Windows are clipped at the
+    raster edge. Providers without a pixel grid (WMS/WCS) fall back to a
+    single identify() value."""
+
+    extent = layer.extent()
+    if not extent.contains(point):
         raise ValueError("the clicked point is outside this raster — click inside its footprint")
     provider = layer.dataProvider()
-    result = provider.identify(point, _IDENTIFY_FORMAT_VALUE)
+    if not _has_size(provider):
+        return _identify_values(layer, point, bands), None
+    width, height = provider.xSize(), provider.ySize()
+    res_x = extent.width() / width
+    res_y = extent.height() / height
+    col = min(int((point.x() - extent.xMinimum()) / res_x), width - 1)
+    row = min(int((extent.yMaximum() - point.y()) / res_y), height - 1)
+    half = max(int(size), 1) // 2
+    c0, c1 = max(col - half, 0), min(col + half, width - 1)
+    r0, r1 = max(row - half, 0), min(row + half, height - 1)
+    cols, rows = c1 - c0 + 1, r1 - r0 + 1
+    rect = QgsRectangle(
+        extent.xMinimum() + c0 * res_x,
+        extent.yMaximum() - (r1 + 1) * res_y,
+        extent.xMinimum() + (c1 + 1) * res_x,
+        extent.yMaximum() - r0 * res_y,
+    )
+    out = np.empty((len(bands), rows * cols))
+    for i, band in enumerate(bands):
+        out[i] = _block_to_array(provider.block(band, rect, cols, rows), rows, cols).ravel()
+    return out, PixelPosition(row=row, col=col)
+
+
+def _identify_values(layer: QgsRasterLayer, point: QgsPointXY, bands: list[int]) -> np.ndarray:
+    result = layer.dataProvider().identify(point, _IDENTIFY_FORMAT_VALUE)
     if not result.isValid():
-        raise ValueError("the clicked point is outside this raster — click inside its footprint")
-    values = {}
-    for band, v in result.results().items():
+        raise ValueError("this layer cannot report pixel values at that point")
+    values = result.results()
+    out = np.full((len(bands), 1), np.nan)
+    for i, band in enumerate(bands):
         try:
-            fv = float(v)
+            v = float(values.get(band))
         except (TypeError, ValueError):
-            continue  # None / NULL QVariant = no-data
-        if np.isfinite(fv):
-            values[band] = fv
-    if not values:
-        raise ValueError("this pixel is no-data in every band")
-    return values
+            continue
+        if math.isfinite(v):
+            out[i, 0] = v
+    return out
 
 
-def reflectance_scale(values) -> tuple[float, str]:
-    """Scale factor that brings integer-coded reflectance to 0-1:
-    ``1e-4`` for the usual 0-10000 encoding (Sentinel-2, Landsat C2 after
-    its own gain, most hyperspectral L2 products), ``1e-2`` for percent,
-    else 1. Decided from the 99th percentile so a few saturated or
-    specular bands cannot flip it."""
+@dataclass
+class PixelReading:
+    """A spectrum read at a map point, with its window statistics."""
 
-    v = np.asarray(values, dtype=np.float64)
-    v = v[np.isfinite(v)]
-    if v.size == 0:
-        return 1.0, ""
-    p99 = float(np.percentile(np.abs(v), 99))
-    if p99 > 150.0:
-        return 1e-4, "DN × 0.0001, assumed"
-    if p99 > 1.5:
-        return 1e-2, "percent ÷ 100, assumed"
-    return 1.0, ""
+    spectrum: Spectrum
+    std: np.ndarray | None  # per band, same order as the spectrum; None for a single pixel
+    n_pixels: int
+    window: int
+    lonlat: tuple[float, float] | None
+    position: PixelPosition | None
+    source: RasterSpectralSource
+    map_point: QgsPointXY | None = None
+    map_crs: QgsCoordinateReferenceSystem | None = None
+
+    @property
+    def title(self) -> str:
+        where = f"row {self.position.row + 1}, col {self.position.col + 1}" if self.position else "pixel"
+        return f"{self.source.label} · {where}"
+
+
+def extract_pixel(
+    source: RasterSpectralSource,
+    point: QgsPointXY,
+    point_crs: QgsCoordinateReferenceSystem | None = None,
+    *,
+    window: int = 1,
+) -> PixelReading:
+    """Reads the spectrum under ``point`` (given in ``point_crs``) from every
+    channel of ``source``, scaled to reflectance."""
+
+    window = max(1, int(window)) | 1  # always odd
+    by_layer: dict[str, list[int]] = {}
+    for i, ch in enumerate(source.channels):
+        by_layer.setdefault(ch.layer.id(), []).append(i)
+    stack = [None] * len(source.channels)
+    position = None
+    anchor_point = None
+    for _lid, idxs in by_layer.items():
+        lyr = source.channels[idxs[0]].layer
+        lp = to_layer_crs(lyr, point, point_crs)
+        values, pos = read_window(lyr, lp, [source.channels[i].band for i in idxs], window)
+        if lyr is source.anchor or position is None:
+            position, anchor_point = pos, lp
+        for k, i in enumerate(idxs):
+            stack[i] = values[k]
+    n_pix = max(len(v) for v in stack)
+    matrix = np.full((len(stack), n_pix), np.nan)
+    for i, v in enumerate(stack):
+        matrix[i, : len(v)] = v
+    s = source.scaling
+    matrix = matrix * s.factor + s.offset
+    valid_counts = np.isfinite(matrix).sum(axis=1)
+    keep = valid_counts > 0
+    if keep.sum() < 2:
+        raise ValueError("this pixel is no-data in (almost) every band")
+    with np.errstate(all="ignore"):
+        mean = np.nanmean(matrix[keep], axis=1)
+        std = np.nanstd(matrix[keep], axis=1) if n_pix > 1 else None
+    wavelengths = [c.center_nm for c, k in zip(source.channels, keep) if k]
+    n_used = int(np.isfinite(matrix[keep]).all(axis=0).sum()) if n_pix > 1 else 1
+    notes = [source.wavelength_source]
+    if s.note:
+        notes.append(s.note)
+    if window > 1:
+        notes.append(f"{window}×{window} mean of {n_used} px")
+    lonlat = to_wgs84(anchor_point, source.anchor.crs()) if anchor_point is not None else None
+    spectrum = Spectrum(
+        id=None,
+        sample_id=None,
+        wavelengths_nm=tuple(float(w) for w in wavelengths),
+        values=tuple(float(v) for v in mean),
+        value_type="reflectance",
+        instrument=f"pixel @ {source.label} ({'; '.join(n for n in notes if n)})",
+        source_file=source.anchor.source(),
+    )
+    return PixelReading(
+        spectrum=spectrum,
+        std=std,
+        n_pixels=n_used,
+        window=window,
+        lonlat=lonlat,
+        position=position,
+        source=source,
+        map_point=QgsPointXY(point),
+        map_crs=point_crs,
+    )
+
+
+# --------------------------------------------------------------------------- backwards-compatible helpers
 
 
 def extract_pixel_spectrum(
@@ -242,57 +759,17 @@ def extract_pixel_spectrum(
     sensor: SensorProfile | None = None,
     point_crs: QgsCoordinateReferenceSystem | None = None,
     *,
-    rescale: bool = True,
+    window: int = 1,
 ) -> Spectrum:
-    """Extracts a pixel's per-band values at ``point`` and pairs them with
-    wavelengths — read from the raster's metadata, or, if it has none, from
-    ``sensor.centers_nm`` (band count must match).
+    """One-call version: analyse ``layer`` (using ``sensor`` when the raster
+    documents no wavelengths) and read the spectrum at ``point``."""
 
-    ``point_crs`` is the CRS ``point`` is expressed in (the map canvas's);
-    ``None`` means it is already in the layer's CRS."""
-
-    layer_point = to_layer_crs(layer, point, point_crs)
-    raw_values = extract_pixel_values(layer, layer_point)
-    n_bands = layer.dataProvider().bandCount()
-
-    found = read_band_wavelengths(layer)
-    if found is not None and len(found.centers_nm) == n_bands:
-        wavelengths = found.centers_nm
-        source = found.source
-    else:
+    settings = load_settings(layer)
+    try:
+        source = analyse_layer(layer, settings=settings)
+    except NeedsBandWavelengths:
         if sensor is None:
-            raise ValueError(
-                "this raster has no embedded band-wavelength metadata; pick a sensor "
-                "profile (e.g. Sentinel-2 MSI L2A) to assign band wavelengths"
-            )
-        if sensor.n_bands != n_bands:
-            raise ValueError(
-                f"sensor {sensor.label!r} has {sensor.n_bands} bands but the raster has {n_bands}"
-            )
-        wavelengths = sensor.centers_nm
-        source = sensor.label
-
-    ordered_values = [raw_values.get(b) for b in range(1, n_bands + 1)]
-    pairs = [(w, v) for w, v in zip(wavelengths, ordered_values) if v is not None]
-    if len(pairs) < 2:
-        raise ValueError("fewer than 2 valid bands at this pixel")
-    pairs.sort(key=lambda p: p[0])
-    w_sorted, v_sorted = zip(*pairs)
-    values = np.asarray(v_sorted, dtype=np.float64)
-
-    notes = [source]
-    if rescale:
-        factor, note = reflectance_scale(values)
-        if factor != 1.0:
-            values = values * factor
-            notes.append(note)
-
-    return Spectrum(
-        id=None,
-        sample_id=None,
-        wavelengths_nm=tuple(float(w) for w in w_sorted),
-        values=tuple(float(v) for v in values),
-        value_type="reflectance",
-        instrument=f"pixel @ {layer.name()} ({'; '.join(notes)})",
-        source_file=layer.source(),
-    )
+            raise
+        settings.sensor_key = sensor.key
+        source = analyse_layer(layer, settings=settings, custom_sensors=[sensor])
+    return extract_pixel(source, point, point_crs, window=window).spectrum

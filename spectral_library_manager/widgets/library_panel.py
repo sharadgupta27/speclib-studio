@@ -4,7 +4,7 @@ one-click way to add example soil & vegetation spectra."""
 
 from __future__ import annotations
 
-from qgis.PyQt.QtCore import Qt, pyqtSignal
+from qgis.PyQt.QtCore import QSize, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -14,6 +14,7 @@ from qgis.PyQt.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -30,6 +31,8 @@ class LibraryPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._compact = False
+        self._last_refresh = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(6)
@@ -45,6 +48,20 @@ class LibraryPanel(QWidget):
         title.setObjectName("PanelHeaderTitle")
         header_layout.addWidget(title)
         header_layout.addStretch(1)
+        # New/Delete live in the header as compact icon buttons, so the list
+        # keeps its height even in a narrow, stacked dock.
+        self.new_button = QToolButton()
+        self.new_button.setObjectName("PlotToolButton")
+        self.new_button.setIcon(theme.icon("plus"))
+        self.new_button.setToolTip("New library: create a new, empty library in this store")
+        self.delete_button = QToolButton()
+        self.delete_button.setObjectName("PlotToolButton")
+        self.delete_button.setIcon(theme.icon("trash"))
+        self.delete_button.setToolTip("Delete the selected library and every sample and spectrum in it")
+        for b in (self.new_button, self.delete_button):
+            b.setIconSize(QSize(16, 16))
+            b.setAutoRaise(True)
+            header_layout.addWidget(b)
         layout.addWidget(header)
 
         self.list_widget = QListWidget()
@@ -66,17 +83,8 @@ class LibraryPanel(QWidget):
         self.quick_start_button.clicked.connect(self.quickStartRequested.emit)
         layout.addWidget(self.quick_start_button)
 
-        buttons = QHBoxLayout()
-        self.new_button = QPushButton(theme.icon("plus"), "New…")
-        self.new_button.setToolTip("Create a new, empty library in this store")
-        self.delete_button = QPushButton(theme.icon("trash"), "Delete…")
-        self.delete_button.setObjectName("DangerButton")
-        self.delete_button.setToolTip("Delete the selected library and every sample and spectrum in it")
         self.new_button.clicked.connect(self._prompt_new_library)
         self.delete_button.clicked.connect(self._prompt_delete_library)
-        buttons.addWidget(self.new_button)
-        buttons.addWidget(self.delete_button)
-        layout.addLayout(buttons)
         self._update_empty_state()
 
     def refresh(self, libraries: list[Library], counts: dict[int, int], select_id: int | None = None) -> None:
@@ -86,13 +94,17 @@ class LibraryPanel(QWidget):
 
         previously_selected = self.selected_library_id()
         wanted = select_id if select_id is not None else previously_selected
+        self._last_refresh = (libraries, counts)
         self.list_widget.blockSignals(True)
         self.list_widget.clear()
         for library in libraries:
             n = counts.get(library.id, 0)
-            item = QListWidgetItem(f"{library.name}\n{n} sample{'s' if n != 1 else ''}")
+            count = f"{n} sample{'s' if n != 1 else ''}"
+            item = QListWidgetItem(f"{library.name}   ·   {count}" if self._compact else f"{library.name}\n{count}")
+            item.setIcon(theme.icon("library-stack"))
             item.setData(Qt.ItemDataRole.UserRole, library.id)
-            item.setToolTip(library.description or library.name)
+            item.setData(Qt.ItemDataRole.UserRole + 1, library.name)
+            item.setToolTip(f"{library.name} — {count}" + (f"\n{library.description}" if library.description else ""))
             self.list_widget.addItem(item)
             if library.id == wanted:
                 self.list_widget.setCurrentItem(item)
@@ -115,7 +127,18 @@ class LibraryPanel(QWidget):
 
     def selected_library_name(self) -> str:
         item = self.list_widget.currentItem()
-        return item.text().split("\n")[0] if item is not None else ""
+        return (item.data(Qt.ItemDataRole.UserRole + 1) or "") if item is not None else ""
+
+    def set_compact(self, compact: bool) -> None:
+        """One-line items (for a narrow, stacked dock) or two-line items."""
+
+        if compact == self._compact:
+            return
+        self._compact = compact
+        self.list_widget.setMaximumHeight(96 if compact else 16777215)
+        if self._last_refresh is not None:
+            libraries, counts = self._last_refresh
+            self.refresh(libraries, counts)
 
     def _update_empty_state(self) -> None:
         empty = self.list_widget.count() == 0

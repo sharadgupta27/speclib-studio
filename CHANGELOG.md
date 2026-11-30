@@ -1,5 +1,86 @@
 # Changelog
 
+## 1.5.0
+
+The revamp release: works with any image QGIS can open, a new pixel
+workflow, and a redesigned, responsive interface. Tested end to end in
+QGIS 4.0.3 on real data:
+- **Soil:** 40 OSSL VisNIR lab spectra (KSSL and ICRAF-ISRIC).
+- **Hyperspectral imagery:** an EnMAP L2A scene of Potsdam (DLR, 24 Jul 2022, 224 bands), with land-cover-labelled ground points.
+- **Multispectral imagery:** a Sentinel-2 L2A scene of California's Central Valley (29 Jul 2024), both as a stacked GeoTIFF and as per-band product files.
+
+### Any image format
+
+- One raster engine (`core/raster_metadata.py`, a pure and unit-tested
+  module, plus `gis/pixel_extraction.py`) reads band wavelengths from GDAL's
+  IMAGERY domain, ENVI band items and header lists, the SENTINEL2 driver,
+  NetCDF/HDF wavelength dimensions, band names (`"wavelength=450 (nm)"`) and
+  sensor band codes (`B04`, `B8A`, `SR_B4`). It covers GeoTIFF/COG, ENVI,
+  ERDAS IMG, JPEG2000, NetCDF, GeoPackage, VRT and PNG/JPEG photos.
+- **Alpha bands** (RGBA photos and orthomosaics) are no longer read as a
+  spectral band. **ENVI bad bands** (`bbl`, including EnMAP-Box per-band
+  flags) are excluded. Paletted (classified) rasters are refused with a
+  clear message.
+- **Per-band file scenes** are assembled into one spectrum automatically:
+  Landsat `…_SR_B1…B7.TIF`, Sentinel-2 SAFE `…_B04_10m.jp2` (finest
+  resolution kept), and STAC downloads (`B04.tif`, `red.tif`).
+- **RGB photos and drone images** are placed on the wavelength axis from
+  their Red/Green/Blue colour bands. New sensor profiles: Sentinel-2 10-band
+  and 4-band stacks, Landsat 4-5 TM and 7 ETM+, MODIS bands 1-7, PlanetScope
+  4/8-band, MicaSense RedEdge, DJI P4 Multispectral, and an approximate RGB
+  camera.
+- **Reflectance scaling is decided once per layer**, from the file's
+  metadata or the product id. Before, it was decided per pixel, so a dark
+  water pixel (DN ~100) of an integer image was scaled as "percent" while
+  bright soil in the same image was scaled ÷ 10000. Product rules:
+  - ENVI `reflectance scale factor`.
+  - Landsat C2 L2 (× 0.0000275 − 0.2).
+  - Sentinel-2 L2A baseline 04.00+ (DN − 1000) ÷ 10000. This offset is
+    checked against the data: in the real earth-search COGs it is already
+    removed, so applying it would have produced negative red reflectance.
+- **Raster settings** (Map ▸ Raster settings, or the sliders button on a
+  picked pixel) lets you set any layer's band wavelengths (from the file, a
+  sensor, or typed per band), switch bands off (one click for the
+  water-vapour bands), and set the scaling (automatic, or manual with
+  presets). Settings are saved in the QGIS project.
+
+### Pixel workflow
+
+- 1×1, 3×3 or 5×5 **window averaging**, with the ±1σ envelope on the plot.
+- **Save pixels to a library** with their WGS84 location, window
+  statistics and provenance, to build image-endmember and training
+  libraries. Codes are made unique automatically.
+- **Pin** up to six pixels and compare them, with matching markers on the
+  map canvas.
+- **Spectral indices** (NDVI, NDWI, NDMI, NBR, BSI, NDSI, CAI, red-edge
+  position, ExG/VARI for RGB) and a transparent **sample-type
+  suggestion**, calibrated on the real OSSL soils (40/40 suggested as
+  soil). Indices are not reported for near-black pixels, where they are
+  noise.
+- Picking works without a library selected, so you can just inspect a
+  pixel. Double-click a match to show it in the table. Repeat clicks
+  reuse cached library spectra and sensor convolutions.
+
+### Interface
+
+- Responsive dock: three columns when wide, libraries above spectra when
+  medium, everything stacked (icon-only toolbar, compact lists, secondary
+  columns hidden) in a narrow side dock.
+- New plot:
+  - spectral-region bands (VIS/NIR/SWIR), a visible-light colour strip and
+    hatched water-vapour absorption bands;
+  - a live hover readout of every curve;
+  - a legend placed below the axes;
+  - a first-derivative display mode;
+  - a toolbar to reset, zoom, pan, copy or save the image, and export the
+    plotted values as CSV.
+- A refreshed stylesheet with translucent teal accents that work in both
+  QGIS's light and dark themes. The plot now follows the dark theme too:
+  matplotlib's canvas forced a white palette before. Secondary text now has
+  readable contrast in both themes.
+- A new welcome page with a four-step "How it works" guide. Library
+  New/Delete actions moved into the panel header.
+
 ## 1.4.0
 
 Bug-fix and usability release, driven by running the plugin inside QGIS 4

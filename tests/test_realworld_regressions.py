@@ -152,8 +152,11 @@ def test_sensor_band_counts_match_real_products():
 
 
 def test_band_count_identifies_the_sensor_uniquely_for_common_stacks():
-    for n, key in [(12, "sentinel2_msi_l2a"), (13, "sentinel2_msi"), (7, "landsat89_oli_sr"), (8, "landsat89_oli")]:
+    for n, key in [(12, "sentinel2_msi_l2a"), (13, "sentinel2_msi"), (10, "sentinel2_10band"), (3, "rgb_camera")]:
         assert [s.key for s in sensors.sensors_with_band_count(n)] == [key]
+    # Genuinely ambiguous counts list every candidate, so the user is asked.
+    assert {s.key for s in sensors.sensors_with_band_count(8)} == {"landsat89_oli", "planetscope_8"}
+    assert {"landsat89_oli_sr", "modis_land_7"} <= {s.key for s in sensors.sensors_with_band_count(7)}
 
 
 def test_srf_resampling_is_independent_of_source_sampling_density():

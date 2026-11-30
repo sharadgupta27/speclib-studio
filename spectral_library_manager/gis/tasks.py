@@ -59,12 +59,14 @@ class RankLibraryTask(QgsTask):
         metric: str = "spectral_angle_deg",
         top_n: int | None = 25,
         sensor: SensorProfile | None = None,
+        cache: dict | None = None,
     ):
         super().__init__("Ranking library against query spectrum", QgsTask.Flag.CanCancel)
         self._query_w = query_w
         self._query_v = query_v
         self._pairs = pairs
         self._top_n = top_n
+        self._cache = cache
         self.metric = metric
         self.sensor = sensor
         self.ranked: list[RankedMatch] = []
@@ -75,7 +77,7 @@ class RankLibraryTask(QgsTask):
             return False
         try:
             self.ranked = rank_library(
-                self._query_w, self._query_v, self._pairs, self.metric, self._top_n, sensor=self.sensor
+                self._query_w, self._query_v, self._pairs, self.metric, self._top_n, sensor=self.sensor, cache=self._cache
             )
         except Exception as exc:  # noqa: BLE001 - surfaced to the user via self.error
             self.error = str(exc)

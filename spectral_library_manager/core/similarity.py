@@ -142,6 +142,34 @@ def compare_spectra(
     return {m: _METRIC_FUNCS[m](aq, ar) for m in metrics}
 
 
+def _convolved(spectrum: Spectrum, sensor: SensorProfile, cache: dict | None):
+    key = None
+    if cache is not None and spectrum.id is not None:
+        key = (sensor.centers_nm, sensor.fwhms_nm, spectrum.id)
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
+    ref_w, ref_v = spectrum.as_arrays()
+    result = resample_to_sensor(ref_w, ref_v, sensor)
+    if key is not None:
+        cache[key] = result
+    return result
+
+
+def _aligned(query_w, query_v, spectrum: Spectrum, sensor: SensorProfile | None, cache: dict | None):
+    """The query and one library spectrum as two comparable vectors."""
+
+    if sensor is None:
+        ref_w, ref_v = spectrum.as_arrays()
+        _, aq, ar = align_to_common_grid(query_w, query_v, ref_w, ref_v)
+        return aq, ar
+    conv_w, conv_v = _convolved(spectrum, sensor, cache)
+    ar = np.interp(query_w, conv_w, conv_v, left=np.nan, right=np.nan)
+    if np.isfinite(ar).sum() < 2:
+        raise ValueError("library spectrum does not cover the sensor's bands")
+    return query_v, ar
+
+
 @dataclass(frozen=True)
 class RankedMatch:
     sample: Sample
@@ -156,6 +184,7 @@ def rank_library(
     metric: str = "spectral_angle_deg",
     top_n: int | None = None,
     sensor: SensorProfile | None = None,
+    cache: dict | None = None,
 ) -> list[RankedMatch]:
     """Rank every (sample, spectrum) pair in a library against a query
     spectrum by the given metric, most-similar first. Pairs that fail to
@@ -167,7 +196,11 @@ def rank_library(
     convolved with the sensor's spectral response functions — so a
     Sentinel-2 pixel is compared against what Sentinel-2 *would have
     measured* over each library target, not against a linear
-    interpolation of the library curve."""
+    interpolation of the library curve.
+
+    ``cache`` (any dict, kept by the caller between calls) memoizes those
+    convolutions per (sensor bands, stored spectrum id), so ranking the
+    same library against many clicked pixels convolves it only once."""
 
     if metric not in _METRIC_FUNCS:
         raise ValueError(f"unknown metric {metric!r}; choose one of {ALL_METRICS}")
@@ -178,14 +211,7 @@ def rank_library(
     results: list[RankedMatch] = []
     for sample, spectrum in pairs:
         try:
-            ref_w, ref_v = spectrum.as_arrays()
-            if sensor is not None:
-                conv_w, conv_v = resample_to_sensor(ref_w, ref_v, sensor)
-                aq, ar = query_v, np.interp(query_w, conv_w, conv_v, left=np.nan, right=np.nan)
-                if np.isfinite(ar).sum() < 2:
-                    continue
-            else:
-                _, aq, ar = align_to_common_grid(query_w, query_v, ref_w, ref_v)
+            aq, ar = _aligned(query_w, query_v, spectrum, sensor, cache)
             score_value = func(aq, ar)
         except ValueError:
             continue

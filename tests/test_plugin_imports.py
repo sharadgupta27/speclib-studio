@@ -43,6 +43,9 @@ _MODULES = [
     "spectral_library_manager.widgets.online_libraries_dialog",
     "spectral_library_manager.widgets.library_resample_dialog",
     "spectral_library_manager.widgets.settings_dialog",
+    "spectral_library_manager.widgets.flow_layout",
+    "spectral_library_manager.widgets.raster_settings_dialog",
+    "spectral_library_manager.widgets.save_pixel_dialog",
     "spectral_library_manager.dockwidget",
     "spectral_library_manager.plugin",
     "spectral_library_manager.python_manager",
@@ -227,7 +230,7 @@ def test_sensor_dialog_pick_mode_filters_by_band_count(qapp):
     dlg = SensorProfileEditorDialog(store=None, pick_mode=True, band_count=12)
     assert dlg.sensor_combo.count() == 1
     assert dlg.selected_sensor().key == "sentinel2_msi_l2a"
-    none = SensorProfileEditorDialog(store=None, pick_mode=True, band_count=5)
+    none = SensorProfileEditorDialog(store=None, pick_mode=True, band_count=9)  # no built-in sensor has 9 bands
     assert none.sensor_combo.count() == 0 and not none.use_button.isEnabled()
 
 
