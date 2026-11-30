@@ -1,10 +1,38 @@
-.venv/
+# Python
 __pycache__/
-*.pyc
-.pytest_cache/
+*.py[cod]
 *.egg-info/
+.venv/
+venv/
 build/
 dist/
+
+# Test and tool caches
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Release archive (rebuilt from spectral_library_manager/)
 *.zip
+
+# Editors and OS
 .vscode/
 .idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Secrets and local settings (the help assistant's API key must never be committed)
+.env
+.env.*
+.claude/settings.local.json
+
+# QGIS project lock and backup files from manual testing
+*.qgs~
+*.qgz~
+.~lock.*
+*.aux.xml
