@@ -8,7 +8,7 @@ float64 wavelength/value arrays) that the OGR GeoPackage driver does not
 model well. When the store file is created with a ``.gpkg`` extension, the
 minimal required GeoPackage system tables (``gpkg_spatial_ref_sys``,
 ``gpkg_contents``) are written by hand per the OGC GeoPackage spec, and each
-table is registered in ``gpkg_contents`` with ``data_type='attributes'`` —
+table is registered in ``gpkg_contents`` with ``data_type='attributes'``:
 this is exactly what makes QGIS's Browser panel and "Add GeoPackage Layer"
 dialog list them as native (non-spatial) tables, so the same file a user
 points QGIS's Browser at is the one this plugin manages.
@@ -366,7 +366,7 @@ class SpectralLibraryStore:
         return self.get_spectrum(spectrum_id)
 
     def _insert_spectrum(self, spectrum: Spectrum) -> int:
-        """INSERT without committing — callers own the transaction."""
+        """INSERT without committing: callers own the transaction."""
 
         cur = self._conn.execute(
             "INSERT INTO spectra (sample_id, instrument, illumination, value_type, measured_at, "
@@ -444,7 +444,7 @@ class SpectralLibraryStore:
 
     def add_spectra(self, spectra: list[Spectrum]) -> int:
         """Inserts many spectra (each with ``sample_id`` set) in one
-        transaction — orders of magnitude faster than one commit per row
+        transaction: orders of magnitude faster than one commit per row
         for the thousands of spectra a processing batch can create."""
 
         with self._conn:
@@ -459,7 +459,7 @@ class SpectralLibraryStore:
         A sample code already present in the library is not an error: its
         spectrum is attached to the existing sample as a repeat measurement
         (the one-sample-to-many-spectra model), unless an identical spectrum
-        — same wavelengths and values — is already stored for it, in which
+        (same wavelengths and values) is already stored for it, in which
         case it is skipped. Re-importing the same file is therefore a no-op,
         while a genuinely new measurement of a known sample is kept."""
 
@@ -503,7 +503,7 @@ class SpectralLibraryStore:
         return report
 
     def library_pairs(self, library_id: int) -> list[tuple[Sample, Spectrum]]:
-        """All ``(sample, spectrum)`` pairs in a library — the shape
+        """All ``(sample, spectrum)`` pairs in a library: the shape
         :func:`core.similarity.rank_library` expects."""
 
         samples_by_id = {s.id: s for s in self.list_samples(library_id=library_id)}

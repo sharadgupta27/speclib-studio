@@ -5,13 +5,13 @@ Real spectral files routinely violate the tidy "strictly increasing
 wavelength, fractional reflectance" contract the rest of the plugin relies
 on, in a handful of well-known ways:
 
-- **Descending wavelength order** — the JHU/ASTER/ECOSTRESS archive stores
+- **Descending wavelength order**: the JHU/ASTER/ECOSTRESS archive stores
   most TIR and many VSWIR spectra long-to-short wavelength, and several
   spectrometer exports do the same.
-- **Duplicated wavelengths** — detector-array splice points (e.g. an ASD's
+- **Duplicated wavelengths**: detector-array splice points (e.g. an ASD's
   VNIR/SWIR1 junction at ~1000 nm) sometimes appear twice.
-- **Micrometres vs. nanometres** — headers say ``Unknown`` or nothing at all.
-- **Percent vs. fraction** — and the unit label cannot be trusted: EcoSIS
+- **Micrometres vs. nanometres**: headers say ``Unknown`` or nothing at all.
+- **Percent vs. fraction**, where the unit label cannot be trusted: EcoSIS
   records labelled ``"Percent"`` frequently hold fractional reflectance.
 
 Each helper here is deliberately conservative and data-driven, and returns
@@ -95,7 +95,7 @@ def looks_like_percent(values) -> bool:
 
 
 def to_fraction_if_percent(values, value_type: str = "reflectance") -> tuple[np.ndarray, str | None]:
-    """Divides by 100 when :func:`looks_like_percent` — only for the
+    """Divides by 100 when :func:`looks_like_percent`: only for the
     dimensionless value types (radiance has physical units and is never
     rescaled). Returns ``(values, note_or_None)``."""
 

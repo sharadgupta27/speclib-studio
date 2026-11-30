@@ -83,7 +83,7 @@ def preview_links(
     samples: list[Sample], layer: QgsVectorLayer, key_field: str, case_sensitive: bool = False
 ) -> LinkPreview:
     """Matches each sample's ``sample_code`` against ``key_field`` values
-    across ``layer``'s features by (normalized) string equality — see
+    across ``layer``'s features by (normalized) string equality: see
     :func:`normalize_key`. If several features share a key, the first is
     used."""
 

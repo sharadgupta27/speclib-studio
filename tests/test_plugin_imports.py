@@ -4,7 +4,7 @@ Uses a stub ``qgis.core``/``qgis.gui`` (see qgis_stub.py) but a *real* Qt
 binding (PyQt5 or PyQt6) for ``qgis.PyQt.*``, so plain-QtWidgets-based
 widgets are actually instantiated under a real (offscreen) QApplication.
 Widgets that embed a genuine QGIS GUI widget (e.g. the link wizard's
-QgsMapLayerComboBox) are import-checked only — see qgis_stub.py's
+QgsMapLayerComboBox) are import-checked only: see qgis_stub.py's
 docstring and docs/MANUAL_TEST_CHECKLIST.md.
 """
 

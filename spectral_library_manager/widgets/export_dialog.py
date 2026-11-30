@@ -42,6 +42,9 @@ class MLExportDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Export ML dataset")
         theme.apply_stylesheet(self)
+        from .help_assistant import install_context_help
+
+        install_context_help(self, "ml_export")
         self.resize(520, 380)
         self._pairs = pairs
         self._counts = class_counts(pairs)
@@ -49,7 +52,7 @@ class MLExportDialog(QDialog):
         layout = QVBoxLayout(self)
         summary = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in sorted(self._counts.items()))
         intro = QLabel(
-            f"<b>{len(pairs)} spectra</b>{' — ' + summary if summary else ''}.<br>"
+            f"<b>{len(pairs)} spectra</b>{': ' + summary if summary else ''}.<br>"
             "One row per spectrum: sample metadata plus one column per band (<i>b_&lt;nm&gt;</i>)."
         )
         intro.setWordWrap(True)
@@ -65,14 +68,14 @@ class MLExportDialog(QDialog):
                 self.grid_combo.addItem(f"Simulate {sensor.label} (custom)", sensor)
         self.grid_combo.setToolTip(
             "Simulate: each spectrum is convolved with the sensor's band response functions, i.e. the table "
-            "holds what that sensor would measure — use this to train models for that sensor's imagery."
+            "holds what that sensor would measure: use this to train models for that sensor's imagery."
         )
         form.addRow("Bands", self.grid_combo)
 
         self.balance_check = QCheckBox("Balance classes (same number of spectra per sample type)")
         self.balance_check.setEnabled(len(self._counts) > 1)
         if len(self._counts) <= 1:
-            self.balance_check.setToolTip("Only one sample type is present — nothing to balance")
+            self.balance_check.setToolTip("Only one sample type is present: nothing to balance")
         form.addRow(self.balance_check)
 
         self.n_per_class_spin = QSpinBox()

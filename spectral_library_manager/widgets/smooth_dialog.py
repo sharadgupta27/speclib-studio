@@ -14,6 +14,9 @@ class SmoothDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Smooth spectra (Savitzky–Golay)")
         theme.apply_stylesheet(self)
+        from .help_assistant import install_context_help
+
+        install_context_help(self, "smoothing")
 
         layout = QVBoxLayout(self)
         intro = QLabel(

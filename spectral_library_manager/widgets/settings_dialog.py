@@ -55,6 +55,9 @@ class SpectralManagerSettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Spectral Manager Settings")
         theme.apply_stylesheet(self)
+        from .help_assistant import install_context_help
+
+        install_context_help(self, "dependencies")
         self.resize(560, 480)
         self._worker: _InstallWorker | None = None
         self._build_ui()
@@ -75,7 +78,7 @@ class SpectralManagerSettingsDialog(QDialog):
         info = QLabel(
             "This plugin needs a few Python packages not always bundled with "
             "QGIS. Click 'Install Dependencies' to install them in an isolated "
-            "virtual environment (~/.qgis_spectral_manager/) — QGIS's own Python "
+            "virtual environment (~/.qgis_spectral_manager/): QGIS's own Python "
             "is left untouched. A standalone Python interpreter is downloaded "
             "on first install."
         )
@@ -231,7 +234,7 @@ class SpectralManagerSettingsDialog(QDialog):
                 "Installation complete",
                 "Dependencies installed successfully.\n\n"
                 "Restart QGIS before opening the dock. numpy/scipy/pandas/matplotlib "
-                "cannot have two different installations coexist in one QGIS session — if "
+                "cannot have two different installations coexist in one QGIS session: if "
                 "another plugin (or QGIS itself) already loaded one of these before this "
                 "install finished, only a fresh QGIS process lets this plugin's own copies "
                 "load cleanly.",

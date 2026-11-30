@@ -270,7 +270,7 @@ def test_area_normalization_ignores_masked_bands():
 
 def test_envi_standard_layout_one_spectrum_per_row(tmp_path):
     # ENVI itself and the `spectral` package write samples = n_wavelengths,
-    # lines = n_spectra, bands = 1 — previously rejected outright.
+    # lines = n_spectra, bands = 1: previously rejected outright.
     matrix = np.array([[0.1, 0.2, 0.3, 0.4], [0.5, 0.4, 0.3, 0.2]], dtype="<f4")
     (tmp_path / "lib.sli").write_bytes(matrix.tobytes())
     (tmp_path / "lib.hdr").write_text(

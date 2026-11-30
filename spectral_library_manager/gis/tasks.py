@@ -122,7 +122,7 @@ class EcosisSearchTask(QgsTask):
 
 
 class ExternalArchiveImportTask(QgsTask):
-    """Runs a local-archive importer (JHU/ASTER/ECOSTRESS or USGS SP07 —
+    """Runs a local-archive importer (JHU/ASTER/ECOSTRESS or USGS SP07:
     see :mod:`core.external_libraries`) off the UI thread, since indexing
     thousands of files can take real time.
     """

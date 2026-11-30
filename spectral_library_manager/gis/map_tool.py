@@ -1,6 +1,6 @@
 """A map tool that turns a left-click on the canvas into a pixel-spectrum
 extraction request. Kept intentionally dumb (it only knows how to turn a
-click into a map-CRS point and hand it to a callback) — all extraction
+click into a map-CRS point and hand it to a callback): all extraction
 logic lives in :mod:`pixel_extraction`, so this class needs no unit tests
 beyond construction.
 """

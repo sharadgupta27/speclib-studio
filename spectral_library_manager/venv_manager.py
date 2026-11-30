@@ -4,8 +4,8 @@ need to be pip-installed into QGIS's own (sometimes locked-down or
 externally-managed) Python.
 
 Checks the *currently running* environment first (see
-``core.dependencies.check_current_env``) — most QGIS installs already ship
-``numpy``/``pandas``, so there's no need to duplicate those into a venv —
+``core.dependencies.check_current_env``): most QGIS installs already ship
+``numpy``/``pandas``, so there's no need to duplicate those into a venv:
 and only falls back to the isolated venv for whatever's still missing.
 Packages actually installed in the venv are made importable by prepending
 its ``site-packages`` to ``sys.path`` (see :func:`ensure_venv_packages_available`).
@@ -95,7 +95,7 @@ def _subprocess_kwargs() -> dict:
 def _find_system_python_fallback() -> str | None:
     """Used only if downloading the standalone Python fails: falls back to
     QGIS's own interpreter (``sys.executable`` is often a GUI launcher, not
-    a real interpreter, on Windows — the actual interpreter lives under
+    a real interpreter, on Windows: the actual interpreter lives under
     ``sys.exec_prefix``)."""
 
     exe_name = os.path.basename(sys.executable).lower()
@@ -290,7 +290,7 @@ def resident_conflicts(site_packages: str | None = None) -> dict[str, str]:
 
     numpy (and scipy/pandas/matplotlib, all pure-Python layers wrapped
     around a compiled core) cannot have two different installations
-    coexist in one process — the compiled core is single-phase-init and
+    coexist in one process: the compiled core is single-phase-init and
     can't be reinitialized, and dropping only the pure-Python wrapper
     layers from ``sys.modules`` to force a fresh reimport just produces a
     hybrid of the new wrapper and the old compiled core, e.g. ``RuntimeError:
@@ -298,7 +298,7 @@ def resident_conflicts(site_packages: str | None = None) -> dict[str, str]:
     wild via another installed plugin, e.g. SemiAutomaticClassificationPlugin,
     or QGIS's own bundled Python, importing numpy before this plugin gets a
     chance to). There is no safe in-process fix once one of these is
-    already loaded from elsewhere — see :func:`ensure_venv_packages_available`."""
+    already loaded from elsewhere: see :func:`ensure_venv_packages_available`."""
 
     site_packages = site_packages if site_packages is not None else get_venv_site_packages()
     conflicts = {}
@@ -315,7 +315,7 @@ def resident_conflicts(site_packages: str | None = None) -> dict[str, str]:
 
 def describe_loaded_scientific_modules() -> str:
     """Where each of numpy/scipy/pandas/matplotlib is currently loaded
-    from, if at all — a diagnostic for reporting a version/environment
+    from, if at all: a diagnostic for reporting a version/environment
     conflict to the user in an actionable way."""
 
     parts = []
@@ -337,7 +337,7 @@ def ensure_venv_packages_available() -> bool:
     matplotlib cannot have two different installations coexist in one
     process (see :func:`resident_conflicts`), so if one of them is already
     imported from somewhere else by the time this runs, prepending our
-    venv's path can't retroactively fix that — it only helps for whichever
+    venv's path can't retroactively fix that: it only helps for whichever
     of these packages nothing has imported yet."""
 
     if not venv_exists():

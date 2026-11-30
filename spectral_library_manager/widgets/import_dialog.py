@@ -85,13 +85,16 @@ class ImportDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Import spectra from files")
         theme.apply_stylesheet(self)
+        from .help_assistant import install_context_help
+
+        install_context_help(self, "import_files")
         self.resize(600, 540)
         self._task: ImportFilesTask | None = None
 
         layout = QVBoxLayout(self)
 
         intro = QLabel(
-            "<b>1.</b> Add files — CSV/TSV (one spectrum, or a wavelength column plus one column per "
+            "<b>1.</b> Add files: CSV/TSV (one spectrum, or a wavelength column plus one column per "
             "sample), ENVI spectral libraries (<i>.hdr</i> with its <i>.sli</i>), or ASD ViewSpecPro text "
             "exports. You can also drag files onto the list."
         )
@@ -130,7 +133,7 @@ class ImportDialog(QDialog):
         target.addRow("Sample type", self.sample_type_combo)
         layout.addLayout(target)
 
-        options = QGroupBox("Optional — only if auto-detection gets it wrong")
+        options = QGroupBox("Optional: only if auto-detection gets it wrong")
         options_form = QFormLayout(options)
         self.unit_combo = QComboBox()
         self.unit_combo.addItem("Detect automatically", "auto")
@@ -193,7 +196,7 @@ class ImportDialog(QDialog):
             if path in existing:
                 continue
             existing.add(path)
-            item = QListWidgetItem(f"{os.path.basename(path)}    —  {_FORMAT_LABELS.get(ext, ext)}")
+            item = QListWidgetItem(f"{os.path.basename(path)}: {_FORMAT_LABELS.get(ext, ext)}")
             item.setData(Qt.ItemDataRole.UserRole, path)
             item.setToolTip(path)
             self.file_list.addItem(item)
@@ -260,7 +263,7 @@ class ImportDialog(QDialog):
             return
         self._task = None
         self.progress_bar.setVisible(False)
-        self.status_label.setText("Import cancelled — nothing was added.")
+        self.status_label.setText("Import cancelled: nothing was added.")
         self._update_import_button()
 
     def reject(self) -> None:

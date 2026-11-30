@@ -95,6 +95,9 @@ def test_plot_panel_shows_a_pixel_with_chips_pins_and_matches(qapp):
     panel.show_pairs([])
     assert not panel.in_pixel_mode()
     assert panel.pixel_card.isHidden()
+    # regression: no stale ranked matches next to library spectra
+    assert panel.matches_container.isHidden()
+    assert panel.matches_list.count() == 0
 
 
 def test_relative_8bit_pixel_gets_a_warning_chip(qapp):

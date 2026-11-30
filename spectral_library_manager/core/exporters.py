@@ -58,7 +58,7 @@ def balanced_sample(
 ) -> list[tuple[Sample, Spectrum]]:
     """Randomly subsamples ``pairs`` so every class (grouped by the
     ``by`` attribute on :class:`Sample`, default ``sample_type``) has the
-    same number of examples — the size of the smallest class, unless
+    same number of examples: the size of the smallest class, unless
     ``n_per_class`` is given explicitly (classes smaller than that are kept
     whole, with a shortfall rather than an error)."""
 
@@ -90,7 +90,7 @@ def build_ml_table(
     has the same feature columns regardless of the source instrument.
 
     - ``sensor`` given: every spectrum is convolved with the sensor's band
-      response functions (:func:`processing.resample_to_sensor`) — i.e. the
+      response functions (:func:`processing.resample_to_sensor`): i.e. the
       table holds what that sensor would have measured, the right input
       for training a model to apply to that sensor's imagery.
     - otherwise: spectra are linearly interpolated onto ``wavelengths_nm``

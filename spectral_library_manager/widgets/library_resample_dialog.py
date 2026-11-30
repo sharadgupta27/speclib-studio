@@ -1,5 +1,5 @@
 """Resample every spectrum in one library onto another library's (or one of
-its reference spectra's) native wavelength grid — for direct cross-library
+its reference spectra's) native wavelength grid: for direct cross-library
 comparison when two libraries were measured on different instruments."""
 
 from __future__ import annotations
@@ -32,6 +32,9 @@ class LibraryResampleDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Resample a library onto another library's wavelengths")
         theme.apply_stylesheet(self)
+        from .help_assistant import install_context_help
+
+        install_context_help(self, "cross_library_resample")
         self.resize(520, 360)
         self._store = store
         self._libraries = libraries

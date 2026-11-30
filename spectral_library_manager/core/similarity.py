@@ -3,7 +3,7 @@ library entry), and ranking a library against a query spectrum.
 
 All metrics operate on a *common wavelength grid*. :func:`align_to_common_grid`
 compares two spectra at the band positions of the *coarser* of the two,
-within their overlapping range — interpolating only the finer spectrum, so
+within their overlapping range: interpolating only the finer spectrum, so
 no values are invented between a multispectral pixel's few bands. When the
 query comes from a known sensor, :func:`rank_library` goes one step
 further and convolves each library spectrum with that sensor's band
@@ -193,7 +193,7 @@ def rank_library(
 
     If ``sensor`` is given, the query is taken to be that sensor's band
     values (at its band centers) and every library spectrum is first
-    convolved with the sensor's spectral response functions — so a
+    convolved with the sensor's spectral response functions: so a
     Sentinel-2 pixel is compared against what Sentinel-2 *would have
     measured* over each library target, not against a linear
     interpolation of the library curve.

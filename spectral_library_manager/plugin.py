@@ -24,6 +24,7 @@ class SpectralManagerPlugin:
         self.iface = iface
         self.action: QAction | None = None
         self.settings_action: QAction | None = None
+        self.help_action: QAction | None = None
         self.dock_widget = None
         self.settings_dialog = None
 
@@ -39,9 +40,20 @@ class SpectralManagerPlugin:
         self.settings_action.triggered.connect(self._open_settings)
         self.iface.addPluginToMenu("Spectral Manager", self.settings_action)
 
+        help_icon = QIcon(os.path.join(PLUGIN_DIR, "resources", "icons", "sparkle.svg"))
+        self.help_action = QAction(help_icon, "Spectral Manager Help Assistant…", self.iface.mainWindow())
+        self.help_action.setToolTip("Ask questions in plain language; answers include theory and process flowcharts")
+        self.help_action.triggered.connect(self._open_help)
+        self.iface.addPluginToMenu("Spectral Manager", self.help_action)
+
         # If a previous session already built the isolated venv, make its
         # packages importable now, before anything tries to import scipy/etc.
         venv_manager.ensure_venv_packages_available()
+
+    def _open_help(self) -> None:
+        from .widgets.help_assistant import show_help
+
+        show_help(self.iface.mainWindow())
 
     def _open_settings(self) -> None:
         from .widgets.settings_dialog import SpectralManagerSettingsDialog
@@ -63,7 +75,7 @@ class SpectralManagerPlugin:
 
         if self.dock_widget is None:
             # Prepends our venv to sys.path if it exists (harmless/
-            # idempotent) — but never touches sys.modules: numpy/scipy/
+            # idempotent): but never touches sys.modules: numpy/scipy/
             # pandas/matplotlib cannot have two different installations
             # coexist in one process (see venv_manager.resident_conflicts's
             # docstring), so if any of them is already loaded by another
@@ -74,7 +86,7 @@ class SpectralManagerPlugin:
             except Exception as exc:
                 # Once something else in this QGIS session has already
                 # loaded a conflicting numpy/scipy/pandas/matplotlib, there
-                # is no in-process fix — only a fresh QGIS process resets
+                # is no in-process fix: only a fresh QGIS process resets
                 # the C-level state these packages rely on. Never let this
                 # surface as a raw traceback.
                 self.action.setChecked(False)
@@ -83,7 +95,7 @@ class SpectralManagerPlugin:
                     f"Could not load required packages ({exc}). Currently loaded: "
                     f"{venv_manager.describe_loaded_scientific_modules()}. Another plugin (or "
                     "QGIS's own bundled Python) already loaded a conflicting copy of one of "
-                    "these in this session — restart QGIS, then open Spectral Manager before "
+                    "these in this session: restart QGIS, then open Spectral Manager before "
                     "loading a project or other plugins that use these packages.",
                 )
                 return
@@ -109,3 +121,9 @@ class SpectralManagerPlugin:
             self.iface.removeToolBarIcon(self.action)
         if self.settings_action is not None:
             self.iface.removePluginMenu("Spectral Manager", self.settings_action)
+        if getattr(self, "help_action", None) is not None:
+            self.iface.removePluginMenu("Spectral Manager", self.help_action)
+            self.help_action = None
+        from .widgets.help_assistant import close_help
+
+        close_help()

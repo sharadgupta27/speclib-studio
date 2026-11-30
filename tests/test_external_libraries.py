@@ -3,7 +3,7 @@
 These build small, hand-verified fixture files in the exact ASCII formats
 documented (and parsed) by the optional `spectral` package, so the tests
 exercise this plugin's *own* directory-walking/category-filtering/
-unit-conversion code against a real parser — without needing a multi-GB
+unit-conversion code against a real parser: without needing a multi-GB
 official archive download. Skipped entirely if `spectral` isn't installed
 (it's an optional dependency, only needed for these two importers).
 """

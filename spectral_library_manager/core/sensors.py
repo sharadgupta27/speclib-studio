@@ -11,7 +11,7 @@ Shipping fabricated "exact" values for those would be misleading, so instead
 :func:`_regular_grid` builds an evenly-spaced grid with each detector
 segment's *published band count* over its documented wavelength range
 (EnMAP 91 VNIR + 133 SWIR = 224; PRISMA 66 + 173 = 239; EMIT 285), with
-FWHM equal to the resulting sampling interval — a well-defined
+FWHM equal to the resulting sampling interval: a well-defined
 approximation, good enough for library/pixel bandpass resampling, and
 clearly labelled as such. Users who have the mission's official SRF file
 can import exact bands via Tools ▸ Sensor profiles
@@ -25,7 +25,7 @@ centres and widths, in the order each product stores its bands.
 
 Multispectral sensors ship in the band subsets real products actually
 contain, because a pixel's band count must match the profile exactly:
-Sentinel-2 L1C (13 bands) vs. L2A (12 — the B10 cirrus band is dropped by
+Sentinel-2 L1C (13 bands) vs. L2A (12: the B10 cirrus band is dropped by
 atmospheric correction), and Landsat 8/9 OLI top-of-atmosphere (8
 reflective bands incl. cirrus) vs. Collection-2 Level-2 surface
 reflectance (the 7 SR bands).
@@ -312,7 +312,7 @@ def get_sensor(key: str) -> SensorProfile:
 
 def sensors_with_band_count(n_bands: int, extra: list[SensorProfile] | None = None) -> list[SensorProfile]:
     """Built-in (plus any ``extra`` custom) profiles with exactly
-    ``n_bands`` bands — the candidates for labelling an ``n_bands``-band
+    ``n_bands`` bands: the candidates for labelling an ``n_bands``-band
     raster that carries no wavelength metadata of its own."""
 
     candidates = list(BUILTIN_SENSORS.values()) + list(extra or [])

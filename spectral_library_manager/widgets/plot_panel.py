@@ -53,13 +53,13 @@ _MODE_TIPS = (
     "Continuum removed: divides by the convex-hull envelope so absorption features "
     "(clay 2200 nm, water 1450/1940 nm, chlorophyll 670 nm) can be compared in depth and shape.\n"
     "Normalized: divides by the maximum, removing brightness differences.\n"
-    "1st derivative: dR/dλ — highlights the red edge and absorption-feature shoulders."
+    "1st derivative (dR/dλ): highlights the red edge and absorption-feature shoulders."
 )
 _METRIC_TIPS = {
-    "spectral_angle_deg": "Angle between spectra as vectors — ignores overall brightness (illumination, albedo). Lower is closer.",
+    "spectral_angle_deg": "Angle between spectra as vectors: ignores overall brightness (illumination, albedo). Lower is closer.",
     "correlation": "Pearson correlation of the spectral shapes. Higher is closer.",
-    "rmse": "Root-mean-square difference in absolute reflectance — sensitive to brightness. Lower is closer.",
-    "sid": "Spectral information divergence (Chang 2000) — compares spectra as probability distributions. Lower is closer.",
+    "rmse": "Root-mean-square difference in absolute reflectance: sensitive to brightness. Lower is closer.",
+    "sid": "Spectral information divergence (Chang 2000): compares spectra as probability distributions. Lower is closer.",
 }
 WINDOW_SIZES = ((1, "1 px"), (3, "3×3"), (5, "5×5"))
 
@@ -338,6 +338,11 @@ class PlotPanel(QWidget):
         self._last_pairs = pairs
         self._last_pixel = None
         self.pixel_card.setVisible(False)
+        # Ranked matches belong to a picked pixel: never leave a stale list
+        # next to library spectra.
+        self._matches = []
+        self.matches_list.clear()
+        self.matches_container.setVisible(False)
         self.canvas.plot_pairs(pairs, mode=self.current_mode())
         self._after_plot()
         if len(pairs) == 1:

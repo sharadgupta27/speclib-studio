@@ -91,7 +91,7 @@ class _ChooseLayerPage(QWizardPage):
                 self.field_combo.setField(field)
             self.match_hint.setText(
                 f"“{field}” matches {n} of {len(self._samples)} sample codes." if n
-                else "No field matches any sample code exactly — pick the key field by hand."
+                else "No field matches any sample code exactly: pick the key field by hand."
             )
         else:
             self.match_hint.setText("Add a vector layer to the project first.")
@@ -165,6 +165,9 @@ class LinkSpectraWizard(QWizard):
         super().__init__(parent)
         self.setWindowTitle("Link spectra to layer features")
         theme.apply_stylesheet(self)
+        from .help_assistant import install_context_help
+
+        install_context_help(self, "link_features")
         self.setOption(QWizard.WizardOption.NoBackButtonOnStartPage, True)
         self.resize(560, 480)
 

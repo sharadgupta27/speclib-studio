@@ -2,8 +2,8 @@
 
 Unlike JHU/ASTER/ECOSTRESS and USGS SP07 (see :mod:`external_libraries`),
 ecosis.org exposes a genuinely open, unauthenticated JSON API
-(``https://ecosis.org/api/spectra/search/``) — confirmed by hand against
-the live service — so this is a true on-demand connector: nothing is
+(``https://ecosis.org/api/spectra/search/``), confirmed by hand against
+the live service, so this is a true on-demand connector: nothing is
 downloaded or cached ahead of time, every search hits the live API.
 
 Uses only the standard library (``urllib``), so it adds no new dependency.
@@ -58,7 +58,7 @@ def search_spectra(query: str, start: int = 0, stop: int = 50) -> EcosisSearchRe
     """Free-text search against ecosis.org's individual-spectrum index.
 
     Each returned item is a raw EcoSIS record: a flat, dataset-defined set
-    of metadata fields (varies per contributed dataset — EcoSIS does not
+    of metadata fields (varies per contributed dataset: EcoSIS does not
     enforce a fixed schema) plus a ``datapoints`` map of
     ``{wavelength_str: value_str}``. Use :func:`item_to_pair` to convert
     one into this plugin's (Sample, Spectrum) model.
@@ -77,7 +77,7 @@ def search_spectra(query: str, start: int = 0, stop: int = 50) -> EcosisSearchRe
 
 
 def search_packages(query: str, start: int = 0, stop: int = 50) -> EcosisSearchResult:
-    """Free-text search against ecosis.org's dataset ("package") index —
+    """Free-text search against ecosis.org's dataset ("package") index:
     useful for browsing by contributed dataset rather than individual
     spectrum."""
 
@@ -97,7 +97,7 @@ def _try_float(value) -> float | None:
 
 
 def _field(item: dict, *names: str):
-    """First non-empty value among ``names``, matched case-insensitively —
+    """First non-empty value among ``names``, matched case-insensitively:
     EcoSIS datasets are free-form, and the same field shows up as e.g.
     ``Latin Genus`` in one package and ``Latin genus`` in another."""
 

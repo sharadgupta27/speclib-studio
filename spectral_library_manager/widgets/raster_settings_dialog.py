@@ -46,12 +46,12 @@ from . import theme
 _AUTO, _SENSOR, _CUSTOM = "auto", "sensor", "custom"
 _COLUMNS = ("Use", "Band", "Name", "Center (nm)", "FWHM (nm)")
 SCALE_PRESETS = (
-    ("÷ 10000 — Sentinel-2, HLS, most Level-2 products", 1e-4, 0.0),
-    ("(DN − 1000) ÷ 10000 — Sentinel-2 L2A, baseline 04.00 and later", 1e-4, -0.1),
-    ("× 0.0000275 − 0.2 — Landsat Collection-2 Level-2", 2.75e-5, -0.2),
-    ("÷ 100 — percent reflectance", 1e-2, 0.0),
-    ("÷ 255 — 8-bit image", 1.0 / 255.0, 0.0),
-    ("× 1 — values are already reflectance", 1.0, 0.0),
+    ("÷ 10000: Sentinel-2, HLS, most Level-2 products", 1e-4, 0.0),
+    ("(DN − 1000) ÷ 10000: Sentinel-2 L2A, baseline 04.00 and later", 1e-4, -0.1),
+    ("× 0.0000275 − 0.2: Landsat Collection-2 Level-2", 2.75e-5, -0.2),
+    ("÷ 100: percent reflectance", 1e-2, 0.0),
+    ("÷ 255: 8-bit image", 1.0 / 255.0, 0.0),
+    ("× 1: values are already reflectance", 1.0, 0.0),
 )
 
 
@@ -62,8 +62,11 @@ class RasterSettingsDialog(QDialog):
         ``sensors`` every sensor profile (built-in + custom)."""
 
         super().__init__(parent)
-        self.setWindowTitle(f"Raster settings — {layer_name}")
+        self.setWindowTitle(f"Raster settings: {layer_name}")
         theme.apply_stylesheet(self)
+        from .help_assistant import install_context_help
+
+        install_context_help(self, "raster_settings")
         self.resize(640, 640)
         self._inspection = inspection
         self._settings = settings
@@ -99,7 +102,7 @@ class RasterSettingsDialog(QDialog):
         self.source_combo = QComboBox()
         auto = inspection.auto_wavelengths
         if auto is not None:
-            self.source_combo.addItem(theme.icon("info"), f"The file itself — {auto.source}", (_AUTO, None))
+            self.source_combo.addItem(theme.icon("info"), f"The file itself: {auto.source}", (_AUTO, None))
         n = len(self._spectral)
         matching = [s for s in sensors if s.n_bands == n]
         for s in matching:
@@ -166,7 +169,7 @@ class RasterSettingsDialog(QDialog):
         # Presets stay usable in Automatic mode: choosing one switches to Manual.
         presets = QToolButton()
         presets.setText("Presets")
-        presets.setToolTip("Published scalings of common products — choosing one switches to Manual")
+        presets.setToolTip("Published scalings of common products: choosing one switches to Manual")
         presets.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(presets)
         for label, f, o in SCALE_PRESETS:
@@ -352,8 +355,8 @@ class RasterSettingsDialog(QDialog):
     def _describe_auto_scaling(self) -> str:
         s = self._inspection.auto_scaling
         if s.is_identity:
-            return f"<span>Values are used as they are — {s.note or 'no scaling needed'}.</span>"
-        return f"<span>{s.note or 'scaled'}{'' if s.confident else ' <i>(a guess from the value range — check it)</i>'}.</span>"
+            return f"<span>Values are used as they are: {s.note or 'no scaling needed'}.</span>"
+        return f"<span>{s.note or 'scaled'}{'' if s.confident else ' <i>(a guess from the value range: check it)</i>'}.</span>"
 
     def _sync_scale_mode(self, *_args) -> None:
         manual = self.scale_mode.currentData() == "manual"

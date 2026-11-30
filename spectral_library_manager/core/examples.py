@@ -2,12 +2,12 @@
 targets, matching CLAUDE.md's testing focus and the plan's "crops, soils,
 vegetation types" use cases.
 
-**Honesty note**: these are *physically plausible synthetic spectra* —
+**Honesty note**: these are *physically plausible synthetic spectra*:
 built from the well-documented reflectance shapes of vegetation (chlorophyll
 absorption in blue/red, the red edge, the NIR plateau, water absorption at
 1450/1940 nm) and soil (a smooth rising VIS-NIR continuum modulated by
 organic-matter darkening, iron-oxide absorption near 880 nm, and
-clay/moisture absorption near 1400/1900/2200 nm) — not measurements of real
+clay/moisture absorption near 1400/1900/2200 nm): not measurements of real
 samples. They exist so the plugin has an in-app quick start and the test
 suite has realistic-shaped fixtures without depending on network access to
 an external spectral-library archive. For real reference spectra, import

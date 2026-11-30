@@ -1,5 +1,5 @@
 """Left panel: the list of spectral libraries in the open store, with their
-sample counts, plus create/delete — and, while the store is still empty, a
+sample counts, plus create/delete and, while the store is still empty, a
 one-click way to add example soil & vegetation spectra."""
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ class LibraryPanel(QWidget):
             item.setIcon(theme.icon("library-stack"))
             item.setData(Qt.ItemDataRole.UserRole, library.id)
             item.setData(Qt.ItemDataRole.UserRole + 1, library.name)
-            item.setToolTip(f"{library.name} — {count}" + (f"\n{library.description}" if library.description else ""))
+            item.setToolTip(f"{library.name}: {count}" + (f"\n{library.description}" if library.description else ""))
             self.list_widget.addItem(item)
             if library.id == wanted:
                 self.list_widget.setCurrentItem(item)

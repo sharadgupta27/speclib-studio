@@ -1,6 +1,6 @@
 """Materializes sample locations as a real QGIS point layer, styled by
 sample type, so a spectral library can be browsed spatially like any other
-QGIS layer — not just through the dock's table.
+QGIS layer: not just through the dock's table.
 
 Geometry is serialized to GeoJSON with the pure :func:`core.exporters.samples_to_geojson_dict`
 (unit tested without QGIS) and then loaded through OGR, matching the same

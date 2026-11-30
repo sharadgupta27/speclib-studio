@@ -17,7 +17,7 @@ QGIS install (ideally once on QGIS 3.28-3.4x/PyQt5 and once on QGIS
       version (or "Not installed") and a red "Missing"/orange "Outdated"/
       green "OK" status.
 - [ ] Clicking "Install Dependencies" downloads a standalone Python
-      interpreter (first run only — watch `~/.qgis_spectral_manager/python_standalone/`
+      interpreter (first run only: watch `~/.qgis_spectral_manager/python_standalone/`
       appear) then builds a venv and installs the missing packages, with
       the progress bar and status text updating throughout (download %,
       "Extracting Python...", "Creating virtual environment...",
@@ -28,7 +28,7 @@ QGIS install (ideally once on QGIS 3.28-3.4x/PyQt5 and once on QGIS
       next install attempt.
 - [ ] After a successful install, "Refresh Status" shows every required
       package as OK, and closing/reopening the Settings dialog (or
-      restarting QGIS) still shows them as OK — confirming the venv
+      restarting QGIS) still shows them as OK: confirming the venv
       persists and `ensure_venv_packages_available()` re-activates it on
       the next QGIS session.
 - [ ] With dependencies satisfied, the toolbar icon now opens the actual
@@ -39,7 +39,7 @@ QGIS install (ideally once on QGIS 3.28-3.4x/PyQt5 and once on QGIS
 - [ ] On Windows specifically: after a fresh isolated-venv install (no
       prior scipy/matplotlib in QGIS's own Python), opening the dock and
       plotting a spectrum (which imports `matplotlib`/`numpy` from the
-      venv) does **not** raise a `DLL load failed` error — this is the
+      venv) does **not** raise a `DLL load failed` error: this is the
       scenario `_configure_windows_dll_paths` exists for.
 
 ## 1. Store lifecycle
@@ -62,14 +62,14 @@ QGIS install (ideally once on QGIS 3.28-3.4x/PyQt5 and once on QGIS
       plateau, and soils rising smoothly from VIS to NIR.
 - [ ] Clicking it again does not duplicate entries (message-bar note).
 
-## 3. Import — every format in the plan
+## 3. Import: every format in the plan
 
 - [ ] Generic 2-column CSV (`wavelength,reflectance`) imports as one
       spectrum named after the file.
 - [ ] Matrix CSV (`wavelength` + N named columns) imports N spectra.
-- [ ] An ENVI spectral library (`.hdr` + `.sli`) — e.g. export one from
+- [ ] An ENVI spectral library (`.hdr` + `.sli`): e.g. export one from
       ENVI or build one from a real hyperspectral scene's ROI mean
-      spectra — imports every named spectrum with correct wavelengths.
+      spectra: imports every named spectrum with correct wavelengths.
 - [ ] An ASD ViewSpecPro/Indico text export imports correctly (metadata
       preamble parsed, sample code taken from "File name" when present).
 - [ ] Selecting a raw `.asd` binary file shows the "export to text first"
@@ -166,6 +166,15 @@ The headless harness covers these. Re-check them by hand in the real GUI.
 - [ ] QGIS dark theme (Settings ▸ Options ▸ General ▸ UI theme = Night
       Mapping): the plot background, text, chips and table are all
       readable.
+
+### 6d. Help assistant (1.6)
+
+- [ ] F1 in the dock and in each dialog opens the help window on the right topic; the Help button in each dialog does the same.
+- [ ] Ask "How do I run continuum removal?": the answer shows Theory, How to do it and a Process chain flowchart; Save flowchart writes a PNG.
+- [ ] Ask with a typo ("smoth spectra") and an off-topic question: the typo is understood; the off-topic question gets suggestions.
+- [ ] Resize, maximise and close the help window; it reopens at the same size.
+- [ ] Optional: with the anthropic package and an API key, set Answers from to Claude online and ask a general question; the answer has a flowchart when it is about a process.
+- [ ] Help > Pop out into a resizable window floats the dock; unchecking docks it again.
 
 ## 7. Processing (plan section 4)
 

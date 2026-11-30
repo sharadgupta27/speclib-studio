@@ -4,8 +4,8 @@ logic against whatever Python environment is currently running.
 Deliberately has zero ``qgis`` dependency (like the rest of ``core/``) so
 the version-parsing/comparison logic is unit-testable without a QGIS
 install. The actual "download a standalone Python and build an isolated
-venv" orchestration — which needs ``qgis.core.QgsBlockingNetworkRequest``
-to respect QGIS's proxy settings — lives in ``python_manager.py`` and
+venv" orchestration, which needs ``qgis.core.QgsBlockingNetworkRequest``
+to respect QGIS's proxy settings, lives in ``python_manager.py`` and
 ``venv_manager.py`` at the plugin's top level.
 """
 
@@ -42,6 +42,10 @@ OPTIONAL_PACKAGES: tuple[PackageRequirement, ...] = (
         "spectral", "spectral", "0.23", optional=True,
         reason="importing local JHU/ASTER/ECOSTRESS or USGS SP07 archives",
     ),
+    PackageRequirement(
+        "anthropic", "anthropic", "1.0.0", optional=True,
+        reason="online answers in the help assistant (Claude); the offline help works without it",
+    ),
 )
 
 ALL_PACKAGES: tuple[PackageRequirement, ...] = REQUIRED_PACKAGES + OPTIONAL_PACKAGES
@@ -64,15 +68,15 @@ def version_satisfies(installed: str, min_version: str) -> bool:
 
 def installed_version(import_name: str) -> str | None:
     """The installed version of a package in the *current* Python process,
-    or ``None`` if it isn't usable here — either not installed, or
+    or ``None`` if it isn't usable here: either not installed, or
     installed but broken (dist-info metadata present yet the package
     itself fails to import, e.g. a mismatched/partially-upgraded native
     install). Deliberately verifies with a real ``import`` rather than
     trusting ``importlib.metadata`` alone: a QGIS-bundled numpy/scipy can
     have valid metadata while its compiled extensions and pure-Python
     files disagree (seen in the wild as ``AttributeError: module
-    'numpy.dtypes' has no attribute 'BoolDType'``), which — left
-    undetected here — would otherwise surface much later as a raw
+    'numpy.dtypes' has no attribute 'BoolDType'``), which, left
+    undetected here, would otherwise surface much later as a raw
     traceback deep inside this plugin's own modules instead of a clear
     "missing" status the Settings dialog can act on."""
 
@@ -112,6 +116,6 @@ def check_status(requirement: PackageRequirement, installed: str | None) -> Pack
 
 def check_current_env(packages: tuple[PackageRequirement, ...] = ALL_PACKAGES) -> list[PackageStatus]:
     """Checks every package against the *currently running* Python
-    environment only (no venv lookup — that needs ``venv_manager``)."""
+    environment only (no venv lookup: that needs ``venv_manager``)."""
 
     return [check_status(pkg, installed_version(pkg.import_name)) for pkg in packages]

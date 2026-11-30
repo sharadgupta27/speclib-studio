@@ -57,6 +57,9 @@ class SensorProfileEditorDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Choose a sensor" if pick_mode else "Sensor profiles")
         theme.apply_stylesheet(self)
+        from .help_assistant import install_context_help
+
+        install_context_help(self, "sensor_profiles")
         self.resize(560, 540)
         self._store = store
         self._pick_mode = pick_mode
@@ -255,7 +258,7 @@ class SensorProfileEditorDialog(QDialog):
             self.table.setItem(row, 2, QTableWidgetItem(f"{fwhm:g}"))
         self.table.blockSignals(False)
         self._dirty = True
-        self.info_label.setText(f"Imported {len(rows)} bands — click “Save as custom sensor…” to keep them.")
+        self.info_label.setText(f"Imported {len(rows)} bands: click “Save as custom sensor…” to keep them.")
 
     def _export_csv(self) -> None:
         try:

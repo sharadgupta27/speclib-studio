@@ -2,7 +2,7 @@
 `astral-sh/python-build-standalone <https://github.com/astral-sh/python-build-standalone>`_)
 matched to the QGIS Python version currently running, so
 :mod:`venv_manager` has a real interpreter to build an isolated venv
-from — even when QGIS's own Python is a locked-down/externally-managed
+from: even when QGIS's own Python is a locked-down/externally-managed
 install (a common case on macOS app bundles, Linux system packages, and
 some Windows installs) that ``pip install`` can't touch directly.
 
@@ -56,7 +56,7 @@ CancelCheck = Callable[[], bool]
 def _log(message: str, level=None) -> None:
     # `level` is resolved lazily (not as a `Qgis.MessageLevel.Info` default
     # argument value) so this module can be *imported* without touching the
-    # real qgis.core enums — matters for the test stub, and is simply more
+    # real qgis.core enums: matters for the test stub, and is simply more
     # correct since a default argument is evaluated once at import time.
     QgsMessageLog.logMessage(str(message), LOG_TAG, level=level if level is not None else Qgis.MessageLevel.Info)
 

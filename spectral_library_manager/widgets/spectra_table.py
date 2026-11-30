@@ -45,7 +45,7 @@ _QUALITY_TEXT = QColor("#263238")
 
 # (label, method, tooltip) for the "Normalize" submenu.
 NORMALIZE_METHODS = (
-    ("Divide by maximum", "max", "Scales each spectrum so its largest value is 1 — keeps shape, removes brightness"),
+    ("Divide by maximum", "max", "Scales each spectrum so its largest value is 1: keeps shape, removes brightness"),
     ("Unit vector (L2)", "l2", "Scales each spectrum to unit Euclidean length"),
     ("Min–max to 0–1", "minmax", "Stretches each spectrum to span exactly 0 to 1"),
     ("Unit area", "area", "Scales each spectrum so the area under the curve is 1"),
@@ -154,7 +154,7 @@ class SpectraTablePanel(QWidget):
             cells = [
                 _SortItem(sample.sample_code),
                 _SortItem(sample.sample_type.replace("_", " ")),
-                _SortItem(spectrum.instrument or "—"),
+                _SortItem(spectrum.instrument or "-"),
                 _SortItem(spectrum.quality_flag),
                 _SortItem(str(spectrum.n_bands), spectrum.n_bands),
                 _SortItem(f"{lo:.0f}–{hi:.0f}", (lo, hi)),

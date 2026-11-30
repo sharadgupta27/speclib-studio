@@ -3,8 +3,8 @@ imported (and, for pure-Qt widgets, actually constructed) without a real
 QGIS installation.
 
 Design: ``qgis.PyQt.*`` is mapped to a *real* Qt binding (PyQt5 or PyQt6,
-whichever is installed — see ``_select_binding``), so widget code gets
-genuine Qt behavior — real layouts, real signals/slots, real enum scoping
+whichever is installed: see ``_select_binding``), so widget code gets
+genuine Qt behavior: real layouts, real signals/slots, real enum scoping
 rules. Running this under both bindings is what catches PyQt5-vs-PyQt6
 incompatibilities before a QGIS 4 user does. Only ``qgis.core`` and
 ``qgis.gui`` (the actual QGIS-specific API, which needs a running QGIS
@@ -15,7 +15,7 @@ Limitation (by design, matching the sibling time_series_planner plugin's
 stub): because ``qgis.core``/``qgis.gui`` attribute access is unconditional
 (via ``__getattr__``), a fake QGIS *class* is never a real ``QWidget``
 subclass. Embedding one (e.g. ``QgsMapLayerComboBox``) directly into a real
-Qt layout will raise a ``TypeError`` from PyQt's argument type-checking —
+Qt layout will raise a ``TypeError`` from PyQt's argument type-checking:
 so tests construct widgets that only compose plain ``QtWidgets``, and treat
 anything embedding a real QGIS GUI widget (e.g. the link wizard) as
 import-checked only; see docs/MANUAL_TEST_CHECKLIST.md for the real-QGIS

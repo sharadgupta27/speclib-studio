@@ -1,7 +1,7 @@
 """Shared visual identity: the icon set and the single ``style.qss``
 stylesheet, applied consistently to the dock *and* every dialog.
 
-Before this module existed, only the dock widget loaded ``style.qss`` —
+Before this module existed, only the dock widget loaded ``style.qss``:
 every dialog (Import, Export, Sensor Editor, External Libraries, Resample,
 Settings) was plain, unstyled Qt, which made the plugin feel unfinished
 even where the dock itself looked fine. ``apply_stylesheet`` is now called
@@ -40,7 +40,7 @@ _qss_cache: str | None = None
 
 def icon(name: str) -> QIcon:
     """Loads (and caches) one of ``resources/icons/<name>.svg`` as a QIcon.
-    Returns a null QIcon if the file is missing, rather than raising —
+    Returns a null QIcon if the file is missing, rather than raising:
     a missing icon should never be fatal to opening a dialog."""
 
     cached = _icon_cache.get(name)
@@ -54,7 +54,7 @@ def icon(name: str) -> QIcon:
 
 def icon_pixmap(svg_path: str, size: int) -> QPixmap:
     """Renders an arbitrary SVG file (not necessarily one of the
-    ``resources/icons/`` set — e.g. the plugin's own ``icon.svg``) at
+    ``resources/icons/`` set: e.g. the plugin's own ``icon.svg``) at
     ``size`` for use in a QLabel (the empty-state illustration)."""
 
     return QIcon(svg_path).pixmap(size, size, mode=QIcon.Mode.Normal) if os.path.isfile(svg_path) else QPixmap()
@@ -74,12 +74,17 @@ def _load_qss() -> str:
 def apply_stylesheet(widget: QWidget) -> None:
     """Applies the plugin's shared stylesheet to ``widget`` (a dialog or
     the dock). Qt stylesheets don't cascade across top-level window
-    boundaries, so every dialog needs this call individually — see the
+    boundaries, so every dialog needs this call individually: see the
     module docstring."""
 
     qss = _load_qss()
     if qss:
         widget.setStyleSheet(qss + _muted_text_rules())
+    # Every plugin dialog is freely resizable, with a visible size grip.
+    from qgis.PyQt.QtWidgets import QDialog
+
+    if isinstance(widget, QDialog):
+        widget.setSizeGripEnabled(True)
 
 
 def muted_text_color() -> str:

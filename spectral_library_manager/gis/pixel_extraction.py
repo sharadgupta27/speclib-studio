@@ -65,7 +65,7 @@ class NeedsBandWavelengths(ValueError):
         self.n_bands = n_bands
         self.candidates = candidates
         super().__init__(
-            f"“{layer_name}” has {n_bands} spectral bands but no wavelength metadata — "
+            f"“{layer_name}” has {n_bands} spectral bands but no wavelength metadata: "
             "choose its sensor or enter the band wavelengths in Raster settings"
         )
 
@@ -336,7 +336,7 @@ def analyse_layer(
         raise ValueError(f"“{layer.name()}” has no bands")
     if rm.is_palette_image(desc):
         raise ValueError(
-            f"“{layer.name()}” is a paletted (classified) image — its pixel values are class codes, not a spectrum"
+            f"“{layer.name()}” is a paletted (classified) image: its pixel values are class codes, not a spectrum"
         )
     mask, notes = rm.spectral_band_mask(desc)
     # Wavelengths are assigned to the automatically detected spectral bands
@@ -494,7 +494,7 @@ def _check_unique_wavelengths(channels: list[Channel], name: str) -> None:
     for a, b in zip(channels, channels[1:]):
         if not b.center_nm > a.center_nm:
             raise ValueError(
-                f"“{name}”: two bands share the wavelength {a.center_nm:g} nm — fix the band wavelengths in Raster settings"
+                f"“{name}”: two bands share the wavelength {a.center_nm:g} nm: fix the band wavelengths in Raster settings"
             )
 
 
@@ -621,7 +621,7 @@ def read_window(layer: QgsRasterLayer, point: QgsPointXY, bands: list[int], size
 
     extent = layer.extent()
     if not extent.contains(point):
-        raise ValueError("the clicked point is outside this raster — click inside its footprint")
+        raise ValueError("the clicked point is outside this raster: click inside its footprint")
     provider = layer.dataProvider()
     if not _has_size(provider):
         return _identify_values(layer, point, bands), None

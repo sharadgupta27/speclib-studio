@@ -1,140 +1,315 @@
 # Spectral Library & Field Spectroscopy Manager
 
-A native QGIS plugin for managing field/lab spectral libraries alongside
-hyperspectral and multispectral imagery: a central GeoPackage-backed store,
-spatial linkage to your own vector layers, click-a-pixel comparison against
-imagery, research-grade pre-processing, and ML-ready dataset export.
+A native QGIS plugin (QGIS 3.28 to 4.x) for soil, vegetation and mineral
+spectroscopy. It keeps field and lab spectra in one GeoPackage store, reads
+pixel spectra from any image QGIS can open, ranks them against your
+libraries, and exports ML-ready datasets. A built-in help assistant answers
+questions in plain language, with theory and process flowcharts.
 
-## What it does
+![Main window: an EnMAP pixel compared with the library](docs/screenshots/02_enmap_pixel_wide.png)
 
-- **Spectral library store** — a single GeoPackage/SQLite file holding
-  `libraries`, `samples` and `spectra` tables (spectra as packed float64
-  arrays, so a "table" of variable-length, thousand-band ASD spectra is a
-  first-class QGIS Browser entry, not a side-channel database).
-- **Importers** for generic CSV/TSV (two-column or multi-spectrum matrix
-  layout), ENVI spectral libraries (`.hdr` + `.sli`/`.esl`), and ASD
-  ViewSpecPro/Indico text exports.
-- **Spatial linkage** — a 3-step wizard matches sample codes to features in
-  any QGIS vector layer, and can add a styled point layer to the map.
-- **Pick pixel, from any image** — click a pixel of any raster QGIS can
-  open to plot its spectrum. Supported inputs:
-  - hyperspectral: ENVI, EnMAP/EMIT/PRISMA GeoTIFF, NetCDF cubes;
-  - multispectral stacks, including per-band files: Landsat
-    `…_SR_B4.TIF` and Sentinel-2 `…_B04_10m.jp2` are assembled into one
-    spectrum automatically;
-  - drone cameras, RGB photos and orthomosaics;
-  - JPEG2000, GeoPackage, VRT, ERDAS IMG and COGs.
+*A real EnMAP L2A pixel over Potsdam (3×3 mean with its ±1σ envelope), a
+pinned second pixel, spectral-index chips, and the closest library spectra
+convolved to EnMAP's own bands and ranked by spectral angle.*
 
-  The spectrum is ranked against the current library (or all libraries) by
-  spectral angle, correlation, RMSE or spectral information divergence. For
-  a known sensor, library spectra are first convolved to the raster's own
-  bands.
-  - **Wavelengths** come from the file's metadata (GDAL IMAGERY, ENVI,
-    SENTINEL2 driver, NetCDF wavelength dimensions), band names, sensor band
-    codes (`B04`, `B8A`, `SR_B4`), RGB colour bands, or 20+ built-in sensor
-    profiles. Alpha bands and ENVI bad bands are excluded.
-  - **Reflectance scaling** is decided once per layer: from file metadata,
-    ENVI scale factors, or product rules (Landsat C2 L2; Sentinel-2 L2A
-    baseline 04+, with the −1000 offset verified against the data).
-  - **Raster settings** override any of this per layer, and are saved in
-    the QGIS project.
-  - Average 1×1, 3×3 or 5×5 windows (plotted with a ±1σ envelope), **pin**
-    pixels to compare them, see **spectral indices** (NDVI, NDWI, NDMI, NBR,
-    BSI, NDSI, CAI, red-edge position, ExG/VARI) with a sample-type
-    suggestion, and **save pixels to a library** with their location, to
-    build image-endmember or training libraries.
-- **Pre-processing** — sensor bandpass resampling by spectral-response
-  integration (Sentinel-2, Landsat 8/9, EnMAP, PRISMA, EMIT, or your own
-  custom sensor profile), continuum
-  removal, 4 normalization methods, Savitzky-Golay smoothing, and an
-  SNR/view-angle/sun-angle quality-flag heuristic.
-- **ML export** — CSV/Parquet tables with metadata columns, optional
-  class-balanced sampling, on the native grid or simulating a sensor's bands.
-- **Robust imports** — descending/duplicated wavelengths, micrometres,
-  percent reflectance, masked bands and both ENVI spectral-library layouts
-  are handled automatically, with every change listed in the import report.
-- **External reference libraries** (Import ▸ External libraries):
-  - **ecosis.org** — live search against its public API; preview and
-    selectively import spectra, nothing pre-downloaded.
-  - **JHU / ASTER / ECOSTRESS** and **USGS Spectral Library (SP07)** —
-    point the plugin at an archive you've downloaded once through the
-    publisher's own site (both gate their bulk downloads, so this can't be
-    automated — see the in-app help text for exact links) and it indexes +
-    imports every matching spectrum, with category filtering.
-- **Cross-library resampling** (Tools ▸ Resample a library) — linearly
-  interpolate every spectrum in one library onto another library's (or one
-  of its reference spectra's) wavelength grid, for direct comparison
-  across libraries measured on different instruments.
-- Ships an in-app **soil & vegetation example** library (Import ▸
-  Example spectra) of
-  physically-plausible synthetic spectra (see
-  `spectral_library_manager/core/examples.py` for exactly what that means
-  and why) so there's something to explore immediately.
+---
 
-## Interface
+## Contents
 
-The dock adapts to its width:
+- [Highlights](#highlights)
+- [A tour of the plugin](#a-tour-of-the-plugin)
+- [Help assistant](#help-assistant)
+- [Feature reference](#feature-reference)
+- [Supported images and sensors](#supported-images-and-sensors)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Tested on real data](#tested-on-real-data)
+- [Installing](#installing)
+- [Development](#development)
 
-- **wide:** three columns (libraries | spectra | plot);
-- **medium:** two columns;
-- **narrow:** a stacked side panel with an icon-only toolbar.
+## Highlights
 
-The plot shows the spectral regions (VIS/NIR/SWIR), a visible-light colour
-strip and the atmospheric water-vapour bands, and reads out every curve
-under the mouse. It offers reflectance, continuum-removed, normalized and
-first-derivative views, and copies, saves (PNG/SVG/PDF) or exports the
-plotted values as CSV. It follows QGIS's light or dark theme.
+- **One store for all spectra**: a GeoPackage file with libraries, samples
+  (optionally located and linked to your vector features) and any number of
+  spectra per sample. It opens in QGIS's Browser like any GeoPackage.
+- **Pick pixel, from any image**: GeoTIFF/COG, ENVI, ERDAS IMG, JPEG2000,
+  NetCDF, GeoPackage, VRT, drone images and RGB photos. Per-band Landsat and
+  Sentinel-2 files are assembled into one spectrum automatically.
+- **Scientifically careful**:
+  - band wavelengths come from the file's own metadata, alpha and bad bands
+    are excluded, and reflectance scaling is decided once per layer;
+  - library spectra are convolved to the image's band responses before
+    comparison;
+  - every assumption is shown and can be changed.
+- **Processing**: sensor simulation (spectral response convolution),
+  continuum removal, four normalizations, Savitzky-Golay smoothing,
+  cross-library resampling and spectral indices.
+- **From image to training data**: save pixels with their location, pin and
+  compare them, and export balanced CSV/Parquet tables.
+- **Help assistant**: ask anything; process answers include the theory, the
+  steps and a flowchart of the process chain. It works offline, and can
+  optionally use Claude online.
+- **Comfortable to use**: the dock adapts to its width, can pop out into a
+  resizable window, follows QGIS's light or dark theme, and every dialog has
+  a Help button (F1).
+
+## A tour of the plugin
+
+### 1. Start: open or create a store
+
+![Welcome page](docs/screenshots/01_welcome.png)
+
+The welcome page creates a new store (a `.gpkg` file), opens an existing one,
+or reopens the last one. A four-step guide shows the workflow.
+
+### 2. Import and explore spectra
+
+![Real OSSL soil spectra, continuum removed](docs/screenshots/05_library_continuum_removed.png)
+
+Import CSV/TSV, ENVI spectral libraries and ASD exports (drag and drop,
+units detected automatically), search ecosis.org live, or import ECOSTRESS
+and USGS archives. The screenshot shows five real KSSL soil spectra from the
+Open Soil Spectral Library, in the continuum-removed view. It reveals the
+iron-oxide absorption near 480-900 nm, the water features at 1.4 and
+1.9 µm, and the clay doublet near 2.2 µm.
+
+The plot marks the VIS/NIR/SWIR regions, the visible colour range and the
+atmospheric water-vapour bands, and shows every curve's value under the
+mouse. Right-click selected spectra to process, link, export or delete them.
+
+### 3. Pick a pixel from any image and find its closest match
+
+![Sentinel-2 bare field matched to real soil spectra](docs/screenshots/03_sentinel2_soil_match.png)
+
+Turn on **Pick pixel** and click the map. Here a bare field in a Sentinel-2
+L2A scene of California's Central Valley is read from twelve separate band
+files. The plugin assembles the files, detects that the BOA offset is
+already removed, scales DN ÷ 10000, and matches the pixel to real ICRAF-ISRIC
+soil spectra (SAM 3.5°). The pixel card shows where and how the spectrum was
+read; the chips show indices and the suggested sample type.
+
+From the pixel card you can:
+
+- **Window**: average 1×1, 3×3 or 5×5 pixels (shown with ±1σ);
+- **Pin**: keep the pixel on the plot to compare it with others (a coloured
+  marker is placed on the map);
+- **Save to library**: store the pixel as a located sample, to build image
+  endmember or training libraries;
+- **Raster settings** (sliders button): fix wavelengths, bands or scaling.
+
+### 4. Tell the plugin about any image: Raster settings
+
+![Raster settings](docs/screenshots/06_raster_settings.png)
+
+When an image does not document its band wavelengths, the plugin offers the
+sensors with the same band count, or lets you type the wavelengths band by
+band. You can switch off bands (one click for the water-vapour bands) and
+set the reflectance scaling: automatic, a preset (Sentinel-2, Landsat C2,
+percent, 8-bit), or a manual factor and offset. Settings are saved in the
+QGIS project.
+
+### 5. Works in a narrow side panel and in dark mode
+
+| Narrow side dock | Dark theme |
+| --- | --- |
+| ![Narrow dock](docs/screenshots/04_narrow_dock.png) | ![Dark theme](docs/screenshots/10_dark_theme.png) |
+
+The dock switches between three columns, two columns and a stacked layout
+as you resize it. **Help ▸ Pop out into a resizable window** turns it into a
+free window you can place and size anywhere.
+
+## Help assistant
+
+![Help assistant answering a processing question](docs/screenshots/07_help_assistant.png)
+
+Press **F1** (or **Help ▸ Ask the help assistant**, or **Plugins ▸ Spectral
+Manager ▸ Spectral Manager Help Assistant**) and ask anything in your own
+words. For example:
+
+- "How do I run continuum removal?"
+- "Resample my ASD spectra to Sentinel-2"
+- "What is the spectral angle mapper?"
+- "My Landsat bands are separate files"
+- "Why is my reflectance negative?"
+
+For a processing question, the answer gives:
+
+1. the **theory** (formulas and key references);
+2. the **steps** in the plugin;
+3. a **flowchart of the process chain**: inputs, processing steps, decisions
+   with their side branches, and outputs.
+
+![Flowchart of a process chain](docs/screenshots/08_help_flowchart.png)
+
+**How it works.** The built-in engine is natural-language search over the
+plugin's user guide (34 topics). It runs offline, and works like this:
+
+- **Reading the question**: spelling mistakes are corrected ("smoth",
+  "spectral angel mapper"), domain synonyms are understood ("denoise" means
+  smoothing, "classify" means matching), and words are reduced to their stems.
+- **Finding the topic**: guide topics are ranked with BM25.
+- **Shaping the answer**: the question's intent (how-to or explanation)
+  decides which parts are shown. Questions outside the guide get suggestions
+  instead of a guess.
+
+**Optional online answers.** Set "Answers from" to *Automatic* or *Claude
+online* to answer questions beyond the guide. These answers use Claude
+(Anthropic, `claude-opus-5-5`), grounded in the same guide, and the flowchart
+it returns is drawn the same way. This needs the optional `anthropic`
+package (Settings ▸ Install Dependencies) and an API key.
+
+Only your question, the recent conversation and the guide text are sent;
+nothing from your data or project. The key is read from `ANTHROPIC_API_KEY`
+or entered in the help window. It is stored only if you choose to remember
+it, and then unencrypted in the QGIS settings.
+
+You can also browse every topic in the guide pane, follow related topics,
+copy answers, save a flowchart as PNG, or save the conversation as PDF.
+Every dialog has a **Help** button that opens the assistant on that topic.
+
+## Feature reference
+
+### Libraries and import
+
+| Feature | Where | What it does |
+| --- | --- | --- |
+| Store | Welcome page, header ▸ Change store | One GeoPackage holding libraries, samples and spectra; changes are saved immediately |
+| Libraries | Libraries panel (+, bin) | Group samples by campaign or reference set |
+| File import | Import ▸ Spectra files | CSV/TSV (two-column or matrix), ENVI `.hdr` + `.sli/.esl`, ASD ViewSpecPro/Indico text. Sorts and de-duplicates wavelengths, converts µm to nm and percent to 0-1, keeps repeat measurements, skips duplicates |
+| External libraries | Import ▸ External libraries | Live ecosis.org search; JHU/ASTER/ECOSTRESS and USGS SP07 from a downloaded archive |
+| Examples | Import ▸ Example soil & vegetation spectra | Eight physically plausible synthetic spectra to explore with |
+| Spectra table | Centre panel | Search, type filter, multi-select to plot, right-click actions, Delete key |
+
+### Processing (right-click ▸ Process; results are saved as new spectra)
+
+| Tool | Theory in one line |
+| --- | --- |
+| Resample to a sensor's bands | Integrates each spectrum against every band's Gaussian spectral response, R_band = ∫S·R dλ / ∫S dλ, on a dense grid; bands outside the measured range give NaN, never an extrapolation |
+| Continuum removal | Divides by the upper convex hull, R/C, so absorption features can be compared by depth (Clark & Roush 1984) |
+| Normalize | Divide by maximum, unit vector (L2), min-max, or unit area: removes brightness differences |
+| Smooth (Savitzky-Golay) | Local polynomial fit in a moving window (Savitzky & Golay 1964); missing bands stay missing |
+| Resample a library (Tools) | Linear interpolation of a whole library onto another library's wavelength grid |
+| Display modes (plot only) | Reflectance, continuum removed, ÷ max, first derivative dR/dλ |
+
+### Comparison and indices
+
+| Feature | Details |
+| --- | --- |
+| Similarity ranking | Spectral angle (SAM), Pearson correlation, RMSE or spectral information divergence (SID). The library is first convolved to the image bands when their widths are known; results are cached for fast repeat clicks |
+| Spectral indices | NDVI, NDWI, NDMI, NBR, BSI, NDSI from broadband windows (consistent across sensors); CAI and red-edge position for imaging spectrometers; ExG and VARI for RGB photos |
+| Sample-type suggestion | Transparent rules on the indices (water, snow, vegetation, soil, crop residue), calibrated on 40 real OSSL soils |
+| Quality flags | Worst-of SNR, view zenith and sun zenith thresholds |
+
+### Map and export
+
+| Feature | Where | What it does |
+| --- | --- | --- |
+| Link to features | Map ▸ Link samples to layer features | Matches sample codes to a vector attribute, optionally copying locations |
+| Show on map | Map ▸ Show sample locations | Point layer coloured by sample type |
+| ML export | Export… | One row per spectrum, metadata columns plus one column per band; native grid or simulated sensor; optional class balancing; CSV or Parquet |
+| Plot export | Plot toolbar | Copy or save the plot (PNG, SVG, PDF), export the plotted values as CSV |
+
+## Supported images and sensors
+
+**Image formats**: anything QGIS opens as a georeferenced raster, including
+GeoTIFF/COG, ENVI, ERDAS IMG, JPEG2000, NetCDF/HDF cubes, GeoPackage
+rasters, VRT, PNG/JPEG with world files and WCS.
+
+**Where wavelengths come from** (in order of trust):
+
+1. GDAL IMAGERY metadata;
+2. ENVI band items and header lists;
+3. the Sentinel-2 SAFE driver;
+4. NetCDF wavelength dimensions;
+5. wavelengths written in band names;
+6. sensor band codes (`B04`, `B8A`, `SR_B4`, `red`, `nir08`);
+7. RGB colour bands;
+8. otherwise, a sensor profile chosen by band count, or typed in Raster settings.
+
+**Reflectance scaling** (decided per layer, always shown):
+
+- GDAL scale/offset (applied by QGIS);
+- the ENVI reflectance scale factor;
+- Landsat Collection-2 Level-2 (× 0.0000275 − 0.2);
+- Sentinel-2 L2A from baseline 04.00 ((DN − 1000) ÷ 10000, verified
+  against the data);
+- 8-bit images (÷ 255, marked as relative brightness);
+- otherwise inferred from the image's value range and marked as assumed.
+
+**Built-in sensor profiles**:
+
+- **Sentinel-2:** MSI L1C/L2A, plus 10-band and 4-band stacks.
+- **Landsat:** 4-5 TM, 7 ETM+, 8/9 OLI (SR and TOA).
+- **Other multispectral:** MODIS bands 1-7, PlanetScope 4- and 8-band.
+- **Drones and cameras:** MicaSense RedEdge, DJI Phantom 4 Multispectral, an
+  approximate RGB camera.
+- **Imaging spectrometers (approximate grids):** EnMAP, PRISMA, EMIT.
+
+Add your own in Tools ▸ Sensor profiles.
+
+![Flowchart: reading a pixel spectrum](docs/screenshots/09_flowchart_pick_pixel.png)
+
+## Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| F1 | Help assistant (on the current dialog's topic inside a dialog) |
+| Ctrl+L | Focus the question box in the help assistant |
+| Delete | Delete the selected spectra (asks first) |
+| Ctrl/Shift + click | Plot several spectra |
+| Ctrl+A | Select all visible rows |
 
 ## Tested on real data
 
-Version 1.5.0 was exercised end to end inside QGIS 4.0.3 with:
+The plugin is exercised end to end inside QGIS 4.0.3 with real data:
 
-- **Soil:** 40 OSSL VisNIR lab spectra (KSSL and ICRAF-ISRIC). All 40 were
-  suggested as soil.
-- **Hyperspectral imagery:** an EnMAP L2A scene of Potsdam (DLR, 24 Jul
-  2022) with land-cover-labelled ground points. Image endmembers were saved
-  and used to classify held-out pixels by SAM.
-- **Multispectral imagery:** a Sentinel-2 L2A scene of California's Central
-  Valley (29 Jul 2024), as a stacked GeoTIFF and as per-band product files.
-  Both read the same reflectance, and bare fields matched real ICRAF soil
-  spectra.
+- **Soil**: 40 OSSL VisNIR lab spectra (KSSL and ICRAF-ISRIC), imported with
+  the plugin's CSV importer. All 40 were suggested as soil.
+- **Hyperspectral imagery**: an EnMAP L2A scene of Potsdam (DLR, 24 July
+  2022, 224 bands, 6 bad bands) with 120 land-cover-labelled ground points.
+  - Image endmembers were saved from a third of the points.
+  - SAM matching then gave the correct cover type for 57 % of 82 held-out
+    30 m pixels, many of which mix several covers.
+- **Multispectral imagery**: a Sentinel-2 L2A scene (29 July 2024), as a
+  stacked GeoTIFF and as twelve per-band product files.
+  - Both read identical reflectance (vegetation: red 0.040, NIR 0.575).
+  - Bare fields matched real soil spectra.
+- **Formats**: 13 synthetic files covering every supported format and
+  metadata convention (ENVI with bad bands and scale factors, NetCDF
+  wavelength cubes, RGBA photos, scaled UInt16, JPEG2000, COG, ERDAS IMG).
 
-See `CHANGELOG.md` for the findings this produced.
+Automated tests: 341 unit and widget tests, run under both PyQt5 and PyQt6.
 
-## Installing into QGIS
+## Installing
 
-1. Copy (or symlink — see `scripts/dev_install.ps1`)
-   `spectral_library_manager/` into your QGIS profile's
-   `python/plugins/` folder.
-2. Enable it in QGIS's Plugin Manager.
-3. Open it via the toolbar icon or Plugins menu.
+1. Copy (or symlink, see `scripts/dev_install.ps1`) `spectral_library_manager/`
+   into your QGIS profile's `python/plugins/` folder, or install the zip from
+   Plugins ▸ Manage and Install Plugins ▸ Install from ZIP.
+2. Enable it in the Plugin Manager and click the toolbar icon.
 
-The plugin needs `scipy`/`matplotlib` (and, optionally, `pyarrow` for
-Parquet export and `spectral` for the JHU/ASTER/ECOSTRESS/USGS-SP07
-importers) — not always bundled with QGIS's own Python. If any are
-missing, clicking the toolbar icon opens **Plugins → Spectral Manager →
-Spectral Manager Settings…** instead of the dock: a package-status table
-plus an "Install Dependencies" button that downloads a standalone Python
-interpreter and installs everything into an isolated
-`~/.qgis_spectral_manager/` environment, leaving QGIS's own Python
-untouched. See `docs/ARCHITECTURE.md`'s "Dependency installer" section for
-how it works.
+The plugin needs `scipy` and `matplotlib`. The following are optional:
+
+- `pyarrow` for Parquet export;
+- `spectral` for the JHU/ASTER/ECOSTRESS/USGS importers;
+- `anthropic` for online help answers.
+
+If any are missing, **Plugins ▸ Spectral Manager ▸ Spectral Manager
+Settings** shows their status. Its **Install Dependencies** button installs
+them into an isolated environment (`~/.qgis_spectral_manager/`), leaving
+QGIS's own Python untouched.
 
 ## Development
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements-dev.txt
-.\.venv\Scripts\pytest tests/                                    # core logic + import/construction checks
-$env:SPECTRAL_MANAGER_QT_BINDING="PyQt6"; .\.venv\Scripts\pytest tests/test_plugin_imports.py
-.\.venv\Scripts\pytest tests/ -m live                             # hits the real ecosis.org API, needs network
+.\.venv\Scripts\pytest tests/                                        # core logic, help engine, widgets
+$env:SPECTRAL_MANAGER_QT_BINDING="PyQt5"; .\.venv\Scripts\pytest tests/  # repeat under the other Qt binding
+.\.venv\Scripts\pytest tests/ -m live                                 # hits the real ecosis.org API
 ```
 
-See `docs/ARCHITECTURE.md` for how the codebase is organized and why, and
-`docs/MANUAL_TEST_CHECKLIST.md` for the GUI smoke test to run inside real
-QGIS (this repo's automated tests cover everything they can without a QGIS
-install — see that doc for exactly what's left to check by hand).
+See `docs/ARCHITECTURE.md` for how the code is organised and why, and
+`docs/MANUAL_TEST_CHECKLIST.md` for the checks to run by hand inside QGIS.
 
 ## License
 
-GPL-3.0 (see `LICENSE`) — required for QGIS Plugin Repository submission.
+GPL-3.0 (see `LICENSE`), as required for the QGIS Plugin Repository.

@@ -4,7 +4,7 @@
 
 ```
 spectral_library_manager/
-  core/         pure Python — no qgis/PyQt import. Unit tested with plain pytest.
+  core/         pure Python: no qgis/PyQt import. Unit tested with plain pytest.
     models.py       dataclasses: Library, Sample, Spectrum, SensorBand, SensorProfile, ...
     db.py           SpectralLibraryStore: the GeoPackage/SQLite-backed store (sqlite3, not OGR)
     sensors.py      built-in sensor band profiles (Sentinel-2 + common stacks, Landsat TM/ETM+/OLI, MODIS,
@@ -14,6 +14,9 @@ spectral_library_manager/
                     reflectance scaling (file metadata, ENVI factor, Landsat C2 / Sentinel-2 L2A product
                     rules, offset verified against the data), per-band file scene grouping
     indices.py      broadband spectral indices + a transparent sample-type suggestion
+    help_kb.py      the user guide as data: 34 topics with summary, theory, steps, flowchart nodes, references
+    help_engine.py  offline NLP help: tokenise, stem, synonyms, typo correction, BM25 ranking, intent detection
+    help_llm.py     optional online answers with Claude (anthropic SDK): cached guide prompt, JSON schema, fallbacks
     importers.py    generic CSV/TSV, ENVI spectral library (both layouts), ASD text export
     cleaning.py     data-driven clean-up shared by all importers: sort/de-duplicate wavelengths,
                     micrometre and percent detection (each change reported as an import warning)
@@ -25,9 +28,9 @@ spectral_library_manager/
     examples.py     synthetic soil/vegetation quick-start spectra (see its module docstring)
     ecosis_client.py       live ecosis.org REST client (stdlib urllib; genuine on-demand connector)
     external_libraries.py  JHU/ASTER/ECOSTRESS & USGS SP07 *local-archive* importers (optional `spectral` dep)
-    dependencies.py         package requirements + pure version-check logic (no qgis import — see below)
+    dependencies.py         package requirements + pure version-check logic (no qgis import: see below)
 
-  gis/          QGIS-specific glue — imports qgis.core/qgis.gui.
+  gis/          QGIS-specific glue: imports qgis.core/qgis.gui.
     layers.py           sample locations -> a real QgsVectorLayer, styled by sample type
     linkage.py          sample-code <-> feature matching and persistence for the link wizard
     pixel_extraction.py describe_raster (GDAL/QGIS metadata -> core.raster_metadata.RasterDescription),
@@ -39,7 +42,7 @@ spectral_library_manager/
     tasks.py             QgsTask wrappers (import, ranking, ecosis search, external-archive import)
 
   widgets/      Qt widgets composing the dock and its dialogs.
-    theme.py                    shared visual identity: icon(name), apply_stylesheet(widget) — see below
+    theme.py                    shared visual identity: icon(name), apply_stylesheet(widget): see below
     library_picker.py           "target library" dropdown + New… button shared by the import dialogs
     smooth_dialog.py            Savitzky-Golay parameters in one validated dialog
     online_libraries_dialog.py  "External libraries" dialog: ecosis.org live search + the two local-archive tabs
@@ -50,6 +53,8 @@ spectral_library_manager/
     raster_settings_dialog.py   per-layer band wavelengths / bands used / scaling
     save_pixel_dialog.py        save a picked pixel (and pins) as located library samples
     flow_layout.py              wrapping layout for chip rows
+    flowchart.py                QPainter flowchart renderer for process chains (help answers, Save flowchart)
+    help_assistant.py           resizable help window, online settings, install_context_help() for dialogs
   dockwidget.py     The dock: store header, one grouped toolbar, hint line, and a responsive
                     work area (3 columns wide / 2 medium / stacked narrow).
                     Owns the single SpectralLibraryStore, the per-layer raster analysis cache,
@@ -65,7 +70,7 @@ spectral_library_manager/
 
 ## Visual identity: one stylesheet/icon set, applied everywhere
 
-Qt stylesheets don't cascade across top-level window boundaries — each
+Qt stylesheets don't cascade across top-level window boundaries: each
 dialog is its own top-level `QDialog`, not a child of the dock's widget
 tree, so `dockwidget.py` loading `style.qss` for itself alone left every
 dialog (Import, Export, Sensor Editor, External Libraries, Resample,
@@ -83,15 +88,15 @@ Spectra are variable-length, per-record float arrays (a few dozen bands for
 a Sentinel-2-resampled spectrum, thousands for a full-range ASD spectrum).
 GeoPackage/OGR models fixed-width attribute schemas well but not this
 shape. `core/db.py` stores wavelengths/values as packed `float64` BLOBs in
-plain `sqlite3` tables, and — when the store file has a `.gpkg` extension —
+plain `sqlite3` tables and, when the store file has a `.gpkg` extension,
 writes the minimal required GeoPackage system tables
 (`gpkg_spatial_ref_sys`, `gpkg_contents`) by hand and registers each table
 with `data_type='attributes'`. That is exactly what makes QGIS's Browser
 panel and "Add GeoPackage Layer" dialog recognize them as native
-(non-spatial) tables — so the file this plugin manages is a first-class
+(non-spatial) tables: so the file this plugin manages is a first-class
 citizen in QGIS, not a side-channel database QGIS knows nothing about.
 
-Sample *locations* are a different story — those are simple points, so
+Sample *locations* are a different story: those are simple points, so
 `gis/layers.py` materializes them as a genuine `QgsVectorLayer` (via a
 temporary GeoJSON + the OGR provider) whenever the user wants to see them
 on the map, styled categorically by sample type.
@@ -99,7 +104,7 @@ on the map, styled categorically by sample type.
 ## Dependency installer: isolated venv, not `pip install` into QGIS's Python
 
 `numpy`/`pandas` usually ship with QGIS's own Python; `scipy`/`matplotlib`
-often don't, and `pyarrow`/`spectral` (both optional — Parquet export and
+often don't, and `pyarrow`/`spectral` (both optional: Parquet export and
 external-library import, respectively) rarely do. Rather than `pip install`
 into QGIS's own environment (which can be read-only on macOS app bundles
 and some Linux packages, and mixes this plugin's dependencies into every
@@ -107,47 +112,47 @@ other plugin's environment), `venv_manager.py` builds an **isolated venv**
 at `~/.qgis_spectral_manager/venv`:
 
 1. `core/dependencies.py` checks the *currently running* Python first (pure
-   logic, unit tested) — most QGIS installs already have some of these, so
+   logic, unit tested): most QGIS installs already have some of these, so
    there's nothing to install for those.
 2. For whatever's still missing, `python_manager.py` downloads a standalone
    Python interpreter matching QGIS's own Python version from
    [`astral-sh/python-build-standalone`](https://github.com/astral-sh/python-build-standalone)
    (verified reachable for Windows/Linux/macOS at the time this was
-   written) via `QgsBlockingNetworkRequest` — not `urllib` — so it respects
+   written) via `QgsBlockingNetworkRequest`, not `urllib`, so it respects
    QGIS's configured proxy settings.
 3. `venv_manager.create_venv()` builds a venv from that interpreter, and
    `install_dependencies()` pip-installs the missing packages into it.
 4. `ensure_venv_packages_available()` prepends the venv's `site-packages`
    to `sys.path` (called once at plugin load, and again right after a
-   fresh install) so the packages become importable — including, on
+   fresh install) so the packages become importable: including, on
    Windows, registering the venv's `numpy.libs`/`scipy.libs` directories
    via `os.add_dll_directory` so their compiled DLLs resolve correctly
    when imported from QGIS's process rather than the process pip ran in.
 
 This mirrors the pattern used by other QGIS plugins with heavier Python
 dependency stacks (e.g. `opengeos/HyperCoast`), scoped down to what this
-plugin's actual (much smaller) dependency set needs — plain `pip` is
+plugin's actual (much smaller) dependency set needs: plain `pip` is
 sufficient here; there was no need for `uv` or the conda-environment
 special-casing a plugin with a dozen native-extension dependencies (HDF5,
 GDAL, PROJ) requires.
 
 ### Hard limit: only one numpy (or scipy/pandas/matplotlib) per process
 
-`numpy` — and `scipy`/`pandas`/`matplotlib`, all pure-Python layers wrapped
-around a compiled core — cannot have two different installations coexist
+`numpy` (and `scipy`/`pandas`/`matplotlib`, all pure-Python layers wrapped
+around a compiled core) cannot have two different installations coexist
 in one Python process. The compiled core (e.g. `numpy._core._multiarray_umath`,
 `matplotlib.ft2font`) is a single-phase-init C extension: once initialized,
 it cannot be reinitialized, and CPython raises `ImportError: cannot load
 module more than once per process` if it's dropped from `sys.modules` and
 reimported. Dropping only the *pure-Python* wrapper layers while leaving
-the compiled core cached doesn't work either — the freshly reimported
+the compiled core cached doesn't work either: the freshly reimported
 wrapper ends up calling into the stale compiled core with mismatched
 internals, e.g. `RuntimeError: concatenate method already has a different
 docstring`. Both failure modes were hit in the wild (see `CHANGELOG.md`
-1.2.1-1.2.4) via other installed plugins — one with its own isolated-venv
+1.2.1-1.2.4) via other installed plugins: one with its own isolated-venv
 dependency installer (e.g. HyperCoast), another that simply imports numpy
 early via a project-load hook (e.g. SemiAutomaticClassificationPlugin,
-commonly installed alongside a spectral-analysis plugin like this one) —
+commonly installed alongside a spectral-analysis plugin like this one):
 loading a conflicting copy of one of these packages before this plugin
 gets a chance to.
 
@@ -156,7 +161,7 @@ Consequently `ensure_venv_packages_available()` **only ever prepends to
 `sys.modules`. If numpy/scipy/pandas/matplotlib is already resident in the
 process from elsewhere by the time this plugin needs it
 (`venv_manager.resident_conflicts()` detects this), there is no in-process
-fix — prepending our venv's path only helps for whichever of these
+fix: prepending our venv's path only helps for whichever of these
 packages *nothing has imported yet* in this session. `plugin.py` catches
 any exception from the dock's import chain and reports exactly which
 module loaded from where (`describe_loaded_scientific_modules()`) rather
@@ -187,12 +192,12 @@ The plan asked for JHU, ASTER, ECOSTRESS, USGS SP07 and ecosis.org.
 Verified by hand against the live services (not assumed):
 
 - **ecosis.org** exposes a genuine, unauthenticated JSON REST API
-  (`https://ecosis.org/api/spectra/search/`) — so `core/ecosis_client.py`
+  (`https://ecosis.org/api/spectra/search/`): so `core/ecosis_client.py`
   is a true on-demand connector: every search hits the live API, nothing
   is cached or bundled.
 - **JHU/ASTER/ECOSTRESS** (all three live in one combined database at
   `speclib.jpl.nasa.gov`) gate their bulk download behind a shopping-cart-
-  style "order" flow that requires an email address — not a direct HTTP
+  style "order" flow that requires an email address: not a direct HTTP
   download.
 - **USGS SP07**'s distribution point (a ScienceBase catalog item) sits
   behind a Cloudflare bot-challenge that blocks scripted requests.
@@ -202,7 +207,7 @@ inside a QGIS plugin without either impersonating a browser (fragile, and
 arguably not appropriate to build into a redistributed plugin) or asking
 every user for an email address the plugin would submit on their behalf.
 So `core/external_libraries.py` instead indexes/imports from a local
-folder the user has already downloaded once, through their own browser —
+folder the user has already downloaded once, through their own browser:
 the same pattern the `spectral` (SPy) package's own
 `AsterDatabase`/`EcostressDatabase`/`USGSDatabase` classes use, whose
 parsers this module wraps (see that module's docstring for why: USGS
@@ -231,5 +236,5 @@ misread of scientific reference data).
   genuine QGIS GUI widget (e.g. the link wizard's `QgsMapLayerComboBox`)
   cannot be constructed under the stub (see `qgis_stub.py`'s docstring) and
   are import-checked only.
-- Neither layer replaces manual testing inside real QGIS — see
+- Neither layer replaces manual testing inside real QGIS: see
   `docs/MANUAL_TEST_CHECKLIST.md`.

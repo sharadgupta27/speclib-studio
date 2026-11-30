@@ -3,7 +3,7 @@ CSV/TSV, ENVI spectral libraries (``.sli``/``.esl`` + ``.hdr``), and ASD
 field-spectrometer exports.
 
 Every importer returns an :class:`~.models.ImportResult` of *unpersisted*
-``(Sample, Spectrum)`` pairs (``id is None``) — the caller inserts them into
+``(Sample, Spectrum)`` pairs (``id is None``): the caller inserts them into
 a :class:`~.db.SpectralLibraryStore`. None of this module touches a
 database or QGIS, so it is fully unit testable against small fixture
 strings/files.
@@ -11,14 +11,14 @@ strings/files.
 Every record passes through :func:`_build_pair`, which applies the
 data-driven clean-up in :mod:`.cleaning` (ascending sort, duplicate
 wavelengths averaged, micrometre and percent detection) and reports each
-change as an import warning — real files break the "strictly increasing,
+change as an import warning: real files break the "strictly increasing,
 fractional reflectance" contract far too often to reject them outright.
 
 Scope note on ASD: the raw ``.asd`` binary format is proprietary and only
 fully documented via ASD's own SDK. Rather than guess at its layout and
 risk silently mis-parsing spectra, :func:`import_asd_text` supports the
 text/CSV export ASD's own ViewSpecPro/Indico software produces (the
-standard hand-off format used in the field-spectroscopy community) —
+standard hand-off format used in the field-spectroscopy community):
 export your ``.asd`` files to text first.
 """
 
@@ -62,8 +62,8 @@ class ImportDefaults:
 def _wavelength_scale(unit: str, wavelengths=None) -> float:
     """Multiplier converting the file's wavelengths to nanometres.
 
-    ``"auto"`` — and anything unrecognised, e.g. ENVI's ``wavelength units =
-    Unknown`` — infers the unit from the values themselves (see
+    ``"auto"`` (and anything unrecognised, e.g. ENVI's ``wavelength units =
+    Unknown``) infers the unit from the values themselves (see
     :func:`cleaning.infer_wavelength_scale`)."""
 
     u = (unit or "").strip().lower()
@@ -402,7 +402,7 @@ def import_envi_library(
     else:
         raise ValueError(
             f"{source_name}: this is an image ({samples_dim} x {lines} pixels x {bands} bands), not a "
-            "spectral library — load it as a raster layer and use Pick pixel instead"
+            "spectral library: load it as a raster layer and use Pick pixel instead"
         )
 
     data_type = _header_int(header, "data type", 4)
@@ -484,7 +484,7 @@ def import_file(
 ) -> ImportResult:
     """Picks an importer by extension and reads from disk.
 
-    ENVI headers (``.hdr``) need a paired binary file — pass its path
+    ENVI headers (``.hdr``) need a paired binary file: pass its path
     explicitly via ``paired_binary_path``, or it is guessed by trying the
     same basename with ``.sli``, ``.esl``, ``.bin``, or no extension.
     """
@@ -521,7 +521,7 @@ def import_file(
     if ext in (".csv", ".tsv", ".txt"):
         # Generic CSV/TSV files start with data or a single simple header
         # row; ASD text exports carry a multi-line metadata preamble before
-        # the data table, which trips up the generic parser — fall back to
+        # the data table, which trips up the generic parser: fall back to
         # the ASD parser (which expects exactly that preamble) in that case.
         try:
             return import_generic_csv(text, os.path.basename(path), defaults)

@@ -10,7 +10,7 @@ automatically and reliably from inside a QGIS plugin:
 - USGS's `ScienceBase catalog <https://www.sciencebase.gov/catalog/item/5807a2a2e4b0841e59e3a18d>`_
   sits behind a Cloudflare bot-challenge that blocks scripted requests.
 
-So — verified by hand against both live services — these are "point the
+So, verified by hand against both live services, these are "point the
 plugin at your already-downloaded archive folder" importers instead: you
 download the official archive once, through your own browser, and the
 plugin indexes and imports from that local folder.
@@ -22,7 +22,7 @@ documented-as-fuzzy name/length-matching heuristic (see
 Rather than re-implement that from scratch and risk subtly misreading
 scientific reference data, this module is a thin adapter around the
 `spectral <https://www.spectralpython.net/>`_ package's (SPy, MIT-licensed)
-own ``AsterDatabase``/``EcostressDatabase``/``USGSDatabase`` parsers — the
+own ``AsterDatabase``/``EcostressDatabase``/``USGSDatabase`` parsers: the
 same parsers used by USGS/JPL-adjacent tooling. ``spectral`` is an
 *optional* dependency (already named as such in this plugin's design
 notes), imported lazily only when one of these two functions is called.
@@ -160,7 +160,7 @@ def import_jhu_aster_ecostress_directory(
     Spectrum) pair.
 
     ``categories``, if given, restricts the import to samples whose `Type`
-    field (case-insensitive) is in this set — see :data:`ECOSTRESS_CATEGORIES`.
+    field (case-insensitive) is in this set: see :data:`ECOSTRESS_CATEGORIES`.
     """
 
     spectral_db = _require_spectral_database()
@@ -236,7 +236,7 @@ def import_usgs_splib07_directory(
     instrument's wavelength array via ``spectral``'s matching heuristic.
 
     ``chapters``, if given, restricts the import to sample directories whose
-    chapter name contains one of these strings (case-insensitive) — see
+    chapter name contains one of these strings (case-insensitive): see
     :data:`USGS_CHAPTER_HINTS`.
 
     USGS ASCII spectra mark unmeasured/deleted bands with a large negative

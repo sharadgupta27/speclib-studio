@@ -20,7 +20,7 @@ import sqlite3
 import numpy as np
 from qgis.core import QgsApplication, QgsProject, QgsRasterLayer, QgsSettings
 from qgis.PyQt.QtCore import QSize, Qt
-from qgis.PyQt.QtGui import QColor
+from qgis.PyQt.QtGui import QColor, QKeySequence
 from qgis.PyQt.QtWidgets import (
     QDialog,
     QDockWidget,
@@ -37,6 +37,11 @@ from qgis.PyQt.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+try:
+    from qgis.PyQt.QtGui import QShortcut  # Qt6
+except ImportError:  # Qt5
+    from qgis.PyQt.QtWidgets import QShortcut
 
 from .core import examples, processing
 from .core.db import BulkAddReport, SpectralLibraryStore
@@ -304,10 +309,35 @@ class SpectralManagerDockWidget(QDockWidget):
         self.sensors_action = tools_menu.addAction(theme.icon("sensor"), "Sensor profiles…")
         self.tools_button = self._toolbar_button("sensor", "Tools", "Cross-library resampling and sensor profiles", tools_menu)
 
-        self._toolbar_buttons = (self.import_button, self.pixel_button, self.map_button, self.export_button, self.tools_button)
-        for button in self._toolbar_buttons:
+        help_menu = QMenu(self)
+        self.help_ask_action = help_menu.addAction(theme.icon("sparkle"), "Ask the help assistant…\tF1")
+        self.help_ask_action.setToolTip("Ask any question in plain language; answers include theory and process flowcharts")
+        self.help_guide_action = help_menu.addAction(theme.icon("info"), "User guide: getting started")
+        self.help_topic_actions = []
+        topics_menu = help_menu.addMenu(theme.icon("table"), "How do I…")
+        for topic_id, label in (
+            ("pick_pixel", "Read a pixel spectrum from an image"), ("raster_settings", "Set band wavelengths or scaling"),
+            ("resample_sensor", "Resample spectra to a sensor"), ("continuum_removal", "Run continuum removal"),
+            ("smoothing", "Smooth noisy spectra"), ("similarity_metrics", "Understand the match ranking"),
+            ("save_pixel", "Build a library from image pixels"), ("ml_export", "Export an ML dataset"),
+        ):
+            action = topics_menu.addAction(label)
+            action.setData(topic_id)
+            self.help_topic_actions.append(action)
+        help_menu.addSeparator()
+        self.float_action = help_menu.addAction(theme.icon("layers"), "Pop out into a resizable window")
+        self.float_action.setCheckable(True)
+        self.float_action.setToolTip("Float the dock as a free window you can move and resize anywhere (uncheck to dock it again)")
+        self.about_action = help_menu.addAction(theme.icon("leaf"), "About Spectral Manager")
+        self.help_button = self._toolbar_button("info", "Help", "Help assistant, user guide and window options (F1)", help_menu)
+
+        self._toolbar_buttons = (
+            self.import_button, self.pixel_button, self.map_button, self.export_button, self.tools_button, self.help_button,
+        )
+        for button in self._toolbar_buttons[:-1]:
             toolbar.addWidget(button)
         toolbar.addStretch(1)
+        toolbar.addWidget(self.help_button)
         layout.addLayout(toolbar)
 
         self.hint_label = QLabel("")
@@ -408,6 +438,62 @@ class SpectralManagerDockWidget(QDockWidget):
         self.resample_library_action.triggered.connect(self._on_resample_library_clicked)
         self.sensors_action.triggered.connect(self._on_sensors_clicked)
         self.pixel_button.toggled.connect(self._on_pixel_tool_toggled)
+
+        self.help_ask_action.triggered.connect(lambda: self._open_help())
+        self.help_guide_action.triggered.connect(lambda: self._open_help("getting_started"))
+        for action in self.help_topic_actions:
+            action.triggered.connect(lambda _c=False, a=action: self._open_help(a.data()))
+        self.float_action.toggled.connect(self._set_floating)
+        self.topLevelChanged.connect(self._on_top_level_changed)
+        self.about_action.triggered.connect(self._show_about)
+        help_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.HelpContents), self)
+        help_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        help_shortcut.activated.connect(lambda: self._open_help())
+
+    # -- help and window -------------------------------------------------------
+    def _open_help(self, topic_id: str | None = None) -> None:
+        from .widgets.help_assistant import show_help
+
+        show_help(self._iface.mainWindow() if self._iface is not None else self, topic_id=topic_id)
+
+    def _set_floating(self, floating: bool) -> None:
+        """Pops the dock out as a free, resizable window (or docks it back)."""
+
+        if floating == self.isFloating():
+            return
+        self.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetMovable
+            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+            | QDockWidget.DockWidgetFeature.DockWidgetClosable
+        )
+        self.setFloating(floating)
+        if floating:
+            screen = self.screen().availableGeometry() if self.screen() is not None else None
+            width = min(1320, int(screen.width() * 0.85)) if screen is not None else 1280
+            height = min(860, int(screen.height() * 0.85)) if screen is not None else 820
+            self.resize(width, height)
+            if screen is not None:
+                self.move(screen.center().x() - width // 2, screen.center().y() - height // 2)
+
+    def _on_top_level_changed(self, floating: bool) -> None:
+        self.float_action.blockSignals(True)
+        self.float_action.setChecked(floating)
+        self.float_action.blockSignals(False)
+
+    def _show_about(self) -> None:
+        version = "?"
+        try:
+            with open(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8") as fh:
+                version = next((l.split("=", 1)[1].strip() for l in fh if l.startswith("version=")), "?")
+        except OSError:
+            pass
+        QMessageBox.about(
+            self, "About Spectral Manager",
+            f"<b>Spectral Library &amp; Field Spectroscopy Manager</b> {version}<br><br>"
+            "Field and lab spectral libraries in a GeoPackage store, pixel spectra from any image QGIS opens, "
+            "similarity ranking, spectral indices and ML-ready export.<br><br>"
+            "Press <b>F1</b> anywhere in the plugin for the help assistant.<br>License: GPL-3.0",
+        )
 
     # -- store lifecycle --------------------------------------------------
     def _choose_store(self, create: bool) -> None:
@@ -565,14 +651,14 @@ class SpectralManagerDockWidget(QDockWidget):
                 scope = None
             target = f"its spectrum is compared with {scope}" if scope else "select a library to compare it with"
             text = (
-                f"<b>Pick pixel is on.</b> Click a raster pixel on the map — {target}. "
+                f"<b>Pick pixel is on.</b> Click a raster pixel on the map: {target}. "
                 "Pin pixels to compare them, or save them to a library. Click the button again to stop."
             )
         elif self.library_panel.list_widget.count() == 0:
             text = "Start with <b>Import</b>: bring in your own spectra files, an external library, or the example spectra."
         elif self._current_library_id is not None and self.spectra_table.pair_count() == 0:
             text = (
-                f"“{self.library_panel.selected_library_name()}” is empty — use <b>Import</b>, or "
+                f"“{self.library_panel.selected_library_name()}” is empty: use <b>Import</b>, or "
                 "<b>Pick pixel</b> and save image pixels into it."
             )
         else:
@@ -621,7 +707,7 @@ class SpectralManagerDockWidget(QDockWidget):
             library = self._store.create_library(
                 QUICK_START_LIBRARY_NAME,
                 "Synthetic, physically-plausible soil & vegetation spectra for exploring the plugin "
-                "(not measurements — see core/examples.py).",
+                "(not measurements: see core/examples.py).",
             )
         report = self._persist(examples.build_example_pairs(), library.id)
         self._refresh_libraries(select_id=library.id)
@@ -911,7 +997,7 @@ class SpectralManagerDockWidget(QDockWidget):
 
     def _raster_under_click(self, point) -> QgsRasterLayer | None:
         """The active layer if it is a raster that contains the click;
-        otherwise the topmost visible raster whose footprint contains it —
+        otherwise the topmost visible raster whose footprint contains it:
         so users don't have to select the layer in the Layers panel first."""
 
         canvas = self._iface.mapCanvas()
@@ -979,8 +1065,8 @@ class SpectralManagerDockWidget(QDockWidget):
             QMessageBox.information(
                 self, "Single-band raster",
                 f"“{layer.name()}” has one band, so on its own it has no spectrum.\n\nLoad the scene's other band "
-                "files as layers too — Landsat (…_SR_B1…B7.TIF) and Sentinel-2 (…_B02…B12.jp2) band files are "
-                "assembled automatically — or use a multi-band image.",
+                "files as layers too (Landsat …_SR_B1…B7.TIF and Sentinel-2 …_B02…B12.jp2 band files are "
+                "assembled automatically), or use a multi-band image.",
             )
             return False
         sensors = list(BUILTIN_SENSORS.values()) + self._custom_sensors()
@@ -1017,7 +1103,7 @@ class SpectralManagerDockWidget(QDockWidget):
         layer = self._raster_under_click(point)
         if layer is None:
             self._iface.messageBar().pushInfo(
-                "Spectral Manager", "There is no visible raster layer under that point — add or show an image there."
+                "Spectral Manager", "There is no visible raster layer under that point: add or show an image there."
             )
             return
         source = self._source_for_layer(layer)
@@ -1258,8 +1344,8 @@ class SpectralManagerDockWidget(QDockWidget):
 
     # -- lifecycle -----------------------------------------------------------
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
-        # QGIS doesn't destroy the dock on its title-bar "x" — it's hidden and
-        # reused by plugin.py's _toggle_dock — so the store connection must
+        # QGIS doesn't destroy the dock on its title-bar "x": it's hidden and
+        # reused by plugin.py's _toggle_dock: so the store connection must
         # stay open here (see shutdown() for the real teardown).
         self.pixel_button.setChecked(False)
         self._remove_markers(keep_pins=False)

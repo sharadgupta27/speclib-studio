@@ -66,7 +66,7 @@ class _EcosisTab(QWidget):
 
         layout = QVBoxLayout(self)
         info = QLabel(
-            "Searches the public <a href=\"https://ecosis.org\">ecosis.org</a> spectral library live — "
+            "Searches the public <a href=\"https://ecosis.org\">ecosis.org</a> spectral library live: "
             "mostly leaf and canopy vegetation spectra with species and trait metadata."
         )
         info.setWordWrap(True)
@@ -159,7 +159,7 @@ class _EcosisTab(QWidget):
         total = task.search_result.total
         shown_to = self._start + len(task.search_result.items)
         skipped = len(task.import_result.warnings)
-        text = f"{total} matching spectra — showing {self._start + 1 if total else 0}–{shown_to}"
+        text = f"{total} matching spectra: showing {self._start + 1 if total else 0}–{shown_to}"
         if skipped:
             text += f" ({skipped} without usable data hidden)"
         self.status_label.setText(text)
@@ -277,7 +277,7 @@ class _LocalArchiveTab(QWidget):
 
         import_fn = self._build_import_fn(data_dir, self._selected_categories())
         self.import_button.setEnabled(False)
-        self.status_label.setText("Indexing and reading spectra — this can take a minute for a full archive…")
+        self.status_label.setText("Indexing and reading spectra: this can take a minute for a full archive…")
 
         task = ExternalArchiveImportTask(f"Importing {data_dir}", import_fn)
         task.taskCompleted.connect(lambda: self._on_finished(task))
@@ -298,7 +298,7 @@ class _LocalArchiveTab(QWidget):
             return
         if task.result.n_imported == 0:
             self.status_label.setText(
-                "No spectra found — check that this is the extracted archive folder and the category filter."
+                "No spectra found: check that this is the extracted archive folder and the category filter."
             )
             return
         self.status_label.setText(f"Read {task.result.n_imported} spectra.")
@@ -338,6 +338,9 @@ class OnlineLibrariesDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("External spectral libraries")
         theme.apply_stylesheet(self)
+        from .help_assistant import install_context_help
+
+        install_context_help(self, "import_external")
         self.resize(680, 600)
         self.setModal(False)
         layout = QVBoxLayout(self)

@@ -1,5 +1,56 @@
 # Changelog
 
+## 1.6.0
+
+### Help assistant
+
+- **Natural-language help** (F1, Help ▸ Ask the help assistant, or
+  Plugins ▸ Spectral Manager ▸ Spectral Manager Help Assistant): ask
+  anything in your own words.
+  - The offline engine (`core/help_engine.py`) corrects spelling, maps domain
+    synonyms, stems words, and ranks a 34-topic user guide
+    (`core/help_kb.py`) with BM25.
+  - It detects whether you asked how or why, and answers off-topic
+    questions with suggestions instead of a guess.
+- **Every processing answer includes the theory, the steps and a flowchart
+  of the process chain** (`widgets/flowchart.py`). The flowchart shows
+  typed nodes (input, process, decision with its side branch, output,
+  interface action) and step numbers, in light and dark variants.
+- **Optional online answers from Claude** (`core/help_llm.py`) for questions
+  beyond the guide. Modes are *Automatic* (guide first) or *Claude online*.
+  - The request uses the official `anthropic` SDK with `claude-opus-5-5`,
+    the guide as a cached system prompt, a strict JSON answer schema
+    (explanation, steps, flowchart) and server-side refusal fallbacks.
+  - Only the question, the recent conversation and the guide are sent.
+  - `anthropic` is a new optional dependency.
+- The help window is a resizable, maximisable window that remembers its
+  size. It has a searchable topic browser, related-topic links, Copy answer,
+  Save flowchart (PNG) and Save conversation (PDF).
+- **Context help everywhere**: every dialog has a Help button and F1, which
+  open the assistant on that dialog's topic.
+
+### Windows and menus
+
+- A **Help** menu in the dock: the assistant, the user guide, "How do I…"
+  shortcuts to the main tasks, **Pop out into a resizable window**
+  (floats the dock as a free window), and About.
+- Every dialog is now freely resizable, with a size grip.
+
+### Fixed
+
+- After leaving the pixel view, "Closest library spectra" kept showing the
+  previous pixel's matches next to unrelated library spectra. They are now
+  cleared and hidden.
+- In help answers, Qt placed the flowchart above its "Process chain" heading.
+
+### Documentation
+
+- The README was rewritten with ten screenshots taken from the real plugin
+  on real data, a feature reference, supported formats and sensors, and
+  shortcuts.
+- Em dashes were removed from the interface, the documentation and the
+  code, and a test keeps them out.
+
 ## 1.5.0
 
 The revamp release: works with any image QGIS can open, a new pixel
@@ -88,7 +139,7 @@ against real data: OSSL soil spectra (KSSL, LUCAS, ICRAF-ISRIC), EcoSIS leaf
 and canopy spectra, and a Sentinel-2 L2A scene of irrigated fields and bare
 soil in California's Central Valley.
 
-### Fixed — results
+### Fixed: results
 
 - **Pixel picking read the wrong pixel** whenever the project CRS differed
   from the raster's (e.g. a UTM Sentinel-2 scene in a Web-Mercator project):
@@ -108,7 +159,7 @@ soil in California's Central Valley.
   chosen (it was fixed to SAM).
 - **ML export "Resample to *sensor*"** only interpolated at band centres; it
   now truly simulates the sensor (band-response convolution).
-- **Sentinel-2 "L2A" profile had 13 bands** (L2A has 12 — no B10); both L1C
+- **Sentinel-2 "L2A" profile had 13 bands** (L2A has 12: no B10); both L1C
   (13) and L2A (12) are now built in, plus Landsat 8/9 surface reflectance
   (7). EMIT, EnMAP and PRISMA grids now have their published band counts
   (285, 224, 239).
@@ -119,12 +170,12 @@ soil in California's Central Valley.
   window** (6 NaN bands became 66 on real OSSL spectra); gaps now stay put.
   Area normalization no longer fails on spectra with masked bands.
 
-### Fixed — imports
+### Fixed: imports
 
 - Standard **ENVI spectral libraries** (`samples` = wavelengths, `bands` = 1,
   as written by ENVI and the `spectral` package) were rejected outright.
 - Files with **descending or duplicated wavelengths** (most ECOSTRESS files,
-  many exports) failed — or, for ECOSTRESS, aborted the whole archive import.
+  many exports) failed: or, for ECOSTRESS, aborted the whole archive import.
 - `wavelength units = Unknown` (ENVI) and "Wavelength (nanometers)"
   (ECOSTRESS, read as micrometres) are handled; micrometres and percent
   reflectance are auto-detected, with a note in the import report.
@@ -132,10 +183,10 @@ soil in California's Central Valley.
   "Rocks" and "Mixtures" chapters splib07 doesn't have.
 - Re-importing a sample code dropped genuine repeat measurements; now an
   identical spectrum is skipped and a new one is kept as a repeat.
-- Cancelling the Import dialog didn't stop the import — its results were
+- Cancelling the Import dialog didn't stop the import: its results were
   added anyway.
 
-### Fixed — interface
+### Fixed: interface
 
 - After an import the table showed the target library while the list still
   highlighted another one.
@@ -169,15 +220,15 @@ soil in California's Central Valley.
 
 ## 1.3.0
 
-Visual redesign — the plugin previously only styled the dock itself, so
+Visual redesign: the plugin previously only styled the dock itself, so
 every dialog (Import, Export, Sensor Editor, External Libraries, Resample,
 Settings) was plain, unstyled Qt even where the dock looked reasonable. A
 new `widgets/theme.py` is now the single source of the plugin's visual
-identity — a shared stylesheet (`resources/style.qss`, substantially
+identity: a shared stylesheet (`resources/style.qss`, substantially
 rewritten: buttons, inputs, tables, lists, tabs, progress bars, scrollbars
 and tooltips all styled consistently, following QGIS's active light/dark
 theme via `palette(...)` roles) and a hand-authored line-icon set
-(`resources/icons/`) — applied to the dock *and* every dialog, so the
+(`resources/icons/`): applied to the dock *and* every dialog, so the
 whole plugin now reads as one designed surface.
 
 - Every toolbar button has an icon and a tooltip explaining what it does;
@@ -185,7 +236,7 @@ whole plugin now reads as one designed surface.
   libraries · Link/Add-to-map · Export, then Sensors/Resample/Pixel-pick)
   instead of one undifferentiated wall of text buttons.
 - The empty-state page (no store open) now has an icon, a clear heading,
-  and — new — a "reopen last store" chip when a previously-used store path
+  and, new, a "reopen last store" chip when a previously-used store path
   is remembered and still exists, so returning users don't have to
   re-browse for their file every session.
 - The library/spectra-table/plot panels each got a small icon+title header
@@ -200,7 +251,7 @@ whole plugin now reads as one designed surface.
 
 Fixed `sqlite3.ProgrammingError: Cannot operate on a closed database` after
 closing and reopening the dock. `closeEvent` was closing the store's
-sqlite connection on *every* dock close — but a `QDockWidget`'s own
+sqlite connection on *every* dock close: but a `QDockWidget`'s own
 title-bar "×" fires the same `closeEvent` as any other close, and QGIS
 doesn't destroy the widget on that close (it stays alive; `plugin.py`'s
 `_toggle_dock` reuses the same instance on the next open via
@@ -214,13 +265,13 @@ teardown, called once from `plugin.py`'s `unload()`.
 
 Fixed the root cause behind the 1.2.1-1.2.3 crashes: numpy (and scipy/
 pandas/matplotlib) cannot have two different installations coexist in one
-QGIS process at all — no amount of `sys.modules` purging can safely force
+QGIS process at all: no amount of `sys.modules` purging can safely force
 a second copy in once anything else (another plugin's own isolated-venv
 installer, or a plugin that simply imports numpy early via a project-load
 hook, such as SemiAutomaticClassificationPlugin) has already loaded one.
 `venv_manager.ensure_venv_packages_available()` no longer touches
-`sys.modules` at all — it only ever prepends to `sys.path` (harmless and
-idempotent) — and a new `resident_conflicts()`/`describe_loaded_scientific_modules()`
+`sys.modules` at all: it only ever prepends to `sys.path` (harmless and
+idempotent), and a new `resident_conflicts()`/`describe_loaded_scientific_modules()`
 pair lets a failure be reported accurately ("X is already loaded from
 Y") instead of attempting further, ultimately-futile in-process fixes.
 The Settings dialog now tells you to restart QGIS after a successful
@@ -250,12 +301,12 @@ installs can fail in more ways than plain `ImportError`.
 Fixed a follow-up regression from 1.2.1's fix: purging and reimporting
 `numpy`/`scipy`/`pandas`/`matplotlib` from `sys.modules` to recover from a
 cross-plugin conflict could itself crash with `ImportError: cannot load
-module more than once per process` — a hard CPython restriction on
+module more than once per process`: a hard CPython restriction on
 reinitializing an already-loaded *compiled* extension (e.g.
 `matplotlib.ft2font`) within the same process; there is no way to safely
 "reload" one once it's been initialized. `venv_manager._refresh_module`
 now only ever drops pure-Python submodules from `sys.modules`, and
-`plugin.py` no longer retries the dock import after a purge — if a
+`plugin.py` no longer retries the dock import after a purge: if a
 compiled extension was already loaded from a conflicting location (most
 commonly: another isolated-venv-based plugin, e.g. HyperCoast, whose own
 dependency loader initialized a mismatched version first in this session),
@@ -285,7 +336,7 @@ button. Installing downloads a standalone Python interpreter matched to
 QGIS's own Python version (from `astral-sh/python-build-standalone`, via
 `QgsBlockingNetworkRequest` so it respects QGIS's proxy settings) and
 builds an isolated venv at `~/.qgis_spectral_manager/`, so QGIS's own
-Python environment is never modified — including Windows-specific handling
+Python environment is never modified: including Windows-specific handling
 so numpy/scipy's compiled DLLs resolve correctly when imported from QGIS's
 process. If required packages are missing, the toolbar icon now opens this
 dialog instead of the dock.
@@ -295,13 +346,13 @@ dialog instead of the dock.
 Added external reference libraries and cross-library resampling:
 
 - **ecosis.org live search** (`core/ecosis_client.py`): a genuine on-demand
-  connector against ecosis.org's public JSON API — search, preview, and
+  connector against ecosis.org's public JSON API: search, preview, and
   selectively import spectra, nothing bundled or pre-downloaded.
 - **JHU / ASTER / ECOSTRESS** and **USGS Spectral Library (SP07)**
   local-archive importers (`core/external_libraries.py`): point the plugin
   at an archive you've downloaded once through the publisher's own site
-  (both gate their bulk downloads — an email-request flow for JPL, a
-  bot-challenge for USGS's ScienceBase — so neither can be auto-downloaded
+  (both gate their bulk downloads, with an email-request flow for JPL and a
+  bot-challenge for USGS's ScienceBase, so neither can be auto-downloaded
   from inside a plugin) and it indexes + imports every matching spectrum,
   with category/chapter filtering. Uses the `spectral` package's own
   tested parsers for these two intricate ASCII formats (optional
@@ -310,7 +361,7 @@ Added external reference libraries and cross-library resampling:
   (`core/processing.resample_pairs_to_grid`): linearly interpolate every
   spectrum in one library onto another library's (or one of its reference
   spectra's) native wavelength grid, for direct cross-library/cross-
-  instrument comparison — saved as new spectra in a new or the same
+  instrument comparison: saved as new spectra in a new or the same
   library.
 
 ## 1.0.0

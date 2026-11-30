@@ -429,7 +429,7 @@ def verify_offset(scaling: Scaling, sample_values) -> Scaling:
     if p1 is None or p1 * scaling.factor + scaling.offset >= -0.02:
         return scaling
     note = (
-        f"{scaling.note.split(':')[0]}: DN ÷ {1 / scaling.factor:g} — the offset is already removed "
+        f"{scaling.note.split(':')[0]}: DN ÷ {1 / scaling.factor:g}; the offset is already removed "
         f"in this file (values down to {p1:.0f})"
     )
     return Scaling(scaling.factor, 0.0, note, scaling.value_kind, confident=True)

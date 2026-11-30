@@ -50,6 +50,9 @@ class SavePixelDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Save pixel spectrum to a library")
         theme.apply_stylesheet(self)
+        from .help_assistant import install_context_help
+
+        install_context_help(self, "save_pixel")
         self.resize(480, 420)
         layout = QVBoxLayout(self)
 

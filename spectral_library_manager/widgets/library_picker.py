@@ -48,7 +48,7 @@ class LibraryPicker(QWidget):
         layout.addWidget(self.new_button)
 
         if self.combo.count() == 0:
-            self.combo.setPlaceholderText("No libraries yet — click New…")
+            self.combo.setPlaceholderText("No libraries yet: click New…")
 
     def library_id(self) -> int | None:
         return self.combo.currentData()

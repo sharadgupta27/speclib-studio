@@ -62,7 +62,7 @@ def resample_to_sensor(
     (step <= sigma/10 and <= the source's own median sampling interval),
     onto which the source is linearly interpolated. Unlike a plain weighted
     sum over the source samples, this is independent of how evenly the
-    source is sampled — e.g. an ASD's 1 nm grid, an ENVI library with
+    source is sampled: e.g. an ASD's 1 nm grid, an ENVI library with
     masked water bands, or a coarse multispectral profile.
 
     The integral is taken over the part of the SRF the source actually
@@ -307,8 +307,8 @@ def resample_pairs_to_grid(
     pairs: list[tuple[Sample, Spectrum]], target_wavelengths_nm: np.ndarray, *, out_of_range: str = "nan"
 ) -> list[tuple[Sample, Spectrum]]:
     """Linearly interpolates every spectrum in ``pairs`` onto
-    ``target_wavelengths_nm`` — typically another library's (or one of its
-    reference spectra's) native grid — so spectra from two different
+    ``target_wavelengths_nm`` (typically another library's, or one of its
+    reference spectra's, native grid), so spectra from two different
     instruments/libraries can be compared/stacked band-for-band.
 
     Unlike :func:`resample_to_sensor` (Gaussian convolution against a
