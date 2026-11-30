@@ -20,6 +20,12 @@ Pipeline:
    flowchart of the process chain. Low-confidence matches return
    suggestions instead of a guess.
 
+:meth:`HelpEngine.search` ranks the *question database* (every topic's
+example questions plus :data:`help_kb.QUESTION_BANK`): each question scores
+its topic's BM25 relevance plus how much of the query it covers itself
+(IDF-weighted term overlap and string similarity). The best question's
+topic answers, so typing a few keywords already shows the right answer.
+
 Pure Python, no Qt/QGIS: unit tested directly.
 """
 
@@ -31,7 +37,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from .help_kb import TOPICS, TOPICS_BY_ID, Topic
+from .help_kb import QUESTION_BANK, TOPICS, TOPICS_BY_ID, Topic
 
 _TOKEN_RE = re.compile(r"[a-z0-9µ]+(?:[_.][a-z0-9]+)*")
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -130,6 +136,39 @@ class Answer:
         return self.kind == "topic"
 
 
+@dataclass(frozen=True)
+class QuestionEntry:
+    """One question of the database and the topic that answers it."""
+
+    question: str
+    topic: Topic
+    terms: frozenset = frozenset()
+
+
+@dataclass
+class Hit:
+    entry: QuestionEntry
+    score: float
+    relevance: float = 0.0  # 0-1, relative to the best hit
+
+
+@dataclass
+class SearchResult:
+    query: str
+    hits: list[Hit]
+    answer: Answer
+
+
+def _as_question(text: str) -> str:
+    text = text.strip()
+    if not text:
+        return text
+    text = text[0].upper() + text[1:]
+    if text[-1] not in "?.!" and re.match(r"(?i)(how|what|why|which|where|when|can|does|do|is|are|should)\b", text):
+        text += "?"
+    return text
+
+
 class HelpEngine:
     """BM25 retrieval over the knowledge base. Build once, query often."""
 
@@ -137,15 +176,16 @@ class HelpEngine:
     b = 0.75
     min_score = 3.0  # below this, answer with suggestions instead of a guess
 
-    def __init__(self, topics: tuple[Topic, ...] = TOPICS):
+    def __init__(self, topics: tuple[Topic, ...] = TOPICS, bank: dict[str, tuple[str, ...]] | None = None):
         self.topics = topics
+        bank = QUESTION_BANK if bank is None else bank
         self.docs: list[_Doc] = []
         for t in topics:
             tf: Counter = Counter()
             fields = {
                 "title": t.title,
                 "keywords": " ".join(t.keywords),
-                "questions": " ".join(t.questions),
+                "questions": " ".join(t.questions + tuple(bank.get(t.id, ()))),
                 "summary": t.summary,
                 "body": " ".join((_plain(t.theory), " ".join(t.steps), " ".join(t.tips), " ".join(n[1] for n in t.flow))),
             }
@@ -161,6 +201,15 @@ class HelpEngine:
         n = len(self.docs)
         self.idf = {term: math.log(1 + (n - c + 0.5) / (c + 0.5)) for term, c in df.items()}
         self.vocabulary = sorted(self.idf)
+        self.questions: list[QuestionEntry] = []
+        seen: set[str] = set()
+        for t in topics:
+            for q in tuple(bank.get(t.id, ())) + t.questions:
+                text = _as_question(q)
+                if text.lower() in seen:
+                    continue
+                seen.add(text.lower())
+                self.questions.append(QuestionEntry(text, t, frozenset(_terms(text))))
 
     # -- query processing -----------------------------------------------------------
     def expand(self, question: str) -> tuple[list[str], list[tuple[str, str]]]:
@@ -240,25 +289,35 @@ class HelpEngine:
         _terms_, corrected = self.expand(question)
         ranked = self.score(question)
         top_score, top = ranked[0]
-        second_score = ranked[1][0] if len(ranked) > 1 else 0.0
-        confidence = top_score / (top_score + second_score) if top_score > 0 else 0.0
-        alternatives = [t for s, t in ranked[1:5] if s > 0.35 * top_score][:3]
         if top_score < self.min_score or self.coverage(question) == 0.0:
+            second_score = ranked[1][0] if len(ranked) > 1 else 0.0
             return Answer(
-                question, None, score=top_score, confidence=confidence, kind="suggestions",
+                question, None, score=top_score,
+                confidence=top_score / (top_score + second_score) if top_score > 0 else 0.0, kind="suggestions",
                 alternatives=[t for s, t in ranked[:4] if s > 0] or [TOPICS_BY_ID["getting_started"]],
                 corrected=corrected,
                 message="I could not find a confident answer in the guide. Did you mean one of these topics?",
             )
+        return self._compose(question, top, ranked, corrected)
+
+    def _compose(self, question: str, top: Topic, ranked: list[tuple[float, Topic]], corrected) -> Answer:
+        """The answer for ``top``, shaped by the question's intent."""
+
+        scores = {t.id: s for s, t in ranked}
+        top_score = scores.get(top.id, 0.0)
+        others = [(s, t) for s, t in ranked if t is not top]
+        second_score = others[0][0] if others else 0.0
+        confidence = top_score / (top_score + second_score) if top_score > 0 else 0.0
+        alternatives = [t for s, t in others[:4] if s > 0.35 * top_score][:3]
         lower = question.lower()
         how = bool(_HOW_RE.search(lower))
         what = bool(_WHAT_RE.search(lower))
         if not how and not what:
             how = what = True
         also = []
-        if len(ranked) > 1 and second_score >= 0.75 * top_score and (" and " in lower or " vs" in lower or "difference" in lower or "compare" in lower):
-            also = [ranked[1][1]]
-            alternatives = [t for t in alternatives if t is not ranked[1][1]]
+        if others and second_score >= 0.75 * top_score and (" and " in lower or " vs" in lower or "difference" in lower or "compare" in lower):
+            also = [others[0][1]]
+            alternatives = [t for t in alternatives if t is not others[0][1]]
         show_theory = bool(top.theory) and (what or top.is_processing)
         show_steps = bool(top.steps) and (how or top.is_processing or not top.theory)
         show_flow = bool(top.flow) and (top.is_processing or how)
@@ -275,10 +334,108 @@ class HelpEngine:
                       show_steps=bool(topic.steps), show_flow=bool(topic.flow),
                       alternatives=[TOPICS_BY_ID[r] for r in topic.related if r in TOPICS_BY_ID][:4])
 
+    # -- question database --------------------------------------------------------------
+    def _completions(self, query: str) -> list[str]:
+        """While typing, the last word may be unfinished ("smo"): vocabulary
+        words it starts, most informative first."""
+
+        if not query or query[-1].isspace():
+            return []
+        words = tokenize(query)
+        if not words or len(words[-1]) < 3 or stem(words[-1]) in self.idf:
+            return []
+        prefix = words[-1]
+        matches = [v for v in self.vocabulary if v.startswith(prefix)]
+        return sorted(matches, key=lambda v: -self.idf[v])[:3]
+
+    def search(self, query: str, limit: int = 12, per_topic: int = 3, live: bool = False) -> SearchResult:
+        """Ranks the question database for ``query`` (a question or a few
+        keywords) and answers with the best question's topic.
+
+        Score of a question = its topic's BM25 score + 8 × the IDF-weighted
+        share of the query terms the question itself contains + 4 × string
+        similarity. ``live=True`` (while typing) also completes an
+        unfinished last word."""
+
+        query = (query or "").strip() if not live else (query or "")
+        stripped = query.strip()
+        if not stripped:
+            return SearchResult("", [], Answer("", None, kind="empty", message="Type a question or a few keywords."))
+        base = self.answer(stripped)
+        if base.kind == "greeting":
+            return SearchResult(stripped, [], base)
+        completions = self._completions(query) if live else []
+        scoring_text = stripped + (" " + " ".join(completions) if completions else "")
+        ranked = self.score(scoring_text)
+        topic_score = {t.id: s for s, t in ranked}
+        terms, corrected = self.expand(scoring_text)
+        # An off-topic question only lists questions that share its words.
+        need_overlap = base.kind == "suggestions" and not completions
+        hits = self._rank_questions(stripped, set(terms), topic_score, need_overlap)
+        kept = _diverse(hits, limit if not need_overlap else 5, per_topic)
+        confident = base.kind == "topic" or (
+            bool(completions) and bool(kept) and topic_score.get(kept[0].entry.topic.id, 0.0) >= self.min_score
+        )
+        if confident and kept:
+            answer = self._compose(stripped, kept[0].entry.topic, ranked, corrected or base.corrected)
+        else:
+            answer = base
+        return SearchResult(stripped, kept, answer)
+
+    def _rank_questions(self, query: str, q_terms: set, topic_score: dict, need_overlap: bool) -> list[Hit]:
+        q_weight = sum(self.idf.get(t, 0.0) for t in q_terms) or 1.0
+        content_terms = {t for t in q_terms if t not in QUESTION_WORDS}
+        norm_q = " ".join(tokenize(query))
+        hits: list[Hit] = []
+        for e in self.questions:
+            overlap = sum(self.idf.get(t, 0.0) for t in q_terms & e.terms) / q_weight
+            if need_overlap and not content_terms & e.terms:
+                continue  # sharing only "what" or "how" is not a match
+            similarity = difflib.SequenceMatcher(None, norm_q, " ".join(tokenize(e.question))).ratio()
+            if overlap <= 0.0 and similarity < 0.6:
+                similarity = 0.0
+            s = topic_score.get(e.topic.id, 0.0) + 8.0 * overlap + 4.0 * similarity
+            if s > 0:
+                hits.append(Hit(e, s))
+        hits.sort(key=lambda h: h.score, reverse=True)
+        return hits
+
+    def popular(self, questions: tuple[str, ...]) -> list[Hit]:
+        """Database entries for a curated list of question texts."""
+
+        by_text = {e.question.lower(): e for e in self.questions}
+        out = []
+        for q in questions:
+            e = by_text.get(_as_question(q).lower())
+            if e is not None:
+                out.append(Hit(e, 1.0, 1.0))
+        return out
+
     def context_for(self, question: str, n: int = 4) -> list[Topic]:
         """The ``n`` most relevant topics (for grounding an online answer)."""
 
         return [t for s, t in self.score(question)[:n] if s > 0]
+
+
+def _diverse(hits: list[Hit], limit: int, per_topic: int) -> list[Hit]:
+    """At most ``per_topic`` questions per topic, ``limit`` in all; relevance
+    is set relative to the best hit and weak hits (< 30 %) are dropped."""
+
+    kept: list[Hit] = []
+    per: Counter = Counter()
+    for h in hits:
+        if per[h.entry.topic.id] >= per_topic:
+            continue
+        per[h.entry.topic.id] += 1
+        kept.append(h)
+        if len(kept) >= limit:
+            break
+    if not kept:
+        return kept
+    best = kept[0].score
+    for h in kept:
+        h.relevance = h.score / best
+    return [h for h in kept if h.relevance >= 0.3]
 
 
 def topic_as_text(topic: Topic) -> str:

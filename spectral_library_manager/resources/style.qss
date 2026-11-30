@@ -424,28 +424,38 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
 }
 
 /* ---- help assistant --------------------------------------------------- */
-QPushButton#SuggestionChip {
-    background-color: rgba(13, 148, 136, 0.10);
-    border: 1px solid rgba(13, 148, 136, 0.35);
-    border-radius: 12px;
-    padding: 4px 11px;
-    font-size: 8.5pt;
-    min-height: 14px;
-}
-QPushButton#SuggestionChip:hover {
-    background-color: rgba(13, 148, 136, 0.20);
-    border-color: #0d9488;
-}
-QTextBrowser#HelpTranscript {
+QTextBrowser#HelpAnswer {
     border: 1px solid palette(midlight);
     border-radius: 10px;
-    background-color: palette(window);
-    padding: 6px;
+    background-color: palette(base);
+    padding: 8px 10px;
+}
+QFrame#FlowPanel {
+    border: 1px solid palette(midlight);
+    border-radius: 10px;
+    background-color: palette(base);
+}
+QScrollArea#FlowScroll, QScrollArea#FlowScroll > QWidget > QWidget {
+    border: none;
+    background: transparent;
+}
+QListWidget#QuestionList {
+    border: 1px solid palette(midlight);
+    border-radius: 10px;
+    background-color: palette(base);
+    outline: none;
 }
 QLineEdit#AskEdit {
-    padding: 7px 10px;
-    border-radius: 9px;
-    font-size: 10pt;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1.5px solid rgba(13, 148, 136, 0.55);
+    font-size: 10.5pt;
+}
+QLineEdit#AskEdit:focus {
+    border-color: #0d9488;
+}
+QLabel#SearchHint {
+    font-size: 8.5pt;
 }
 QToolButton#HelpButton {
     border: 1px solid palette(mid);

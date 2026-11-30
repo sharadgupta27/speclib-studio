@@ -14,7 +14,7 @@ import pytest
 
 from spectral_library_manager.core import help_llm
 from spectral_library_manager.core.help_engine import HelpEngine, guide_as_text, stem, tokenize
-from spectral_library_manager.core.help_kb import CATEGORIES, TOPICS, TOPICS_BY_ID
+from spectral_library_manager.core.help_kb import CATEGORIES, QUESTION_BANK, TOPICS, TOPICS_BY_ID
 
 FLOW_KINDS = {"start", "input", "process", "decision", "output", "ui"}
 EM_DASH = chr(0x2014)
@@ -120,6 +120,70 @@ def test_greeting_and_empty(eng):
 def test_topic_answer_shows_everything(eng):
     a = eng.topic_answer("resample_sensor")
     assert a.show_theory and a.show_steps and a.show_flow and a.alternatives
+
+
+# ------------------------------------------------------------------ question database
+def test_question_bank_is_consistent():
+    assert set(QUESTION_BANK) <= set(TOPICS_BY_ID)
+    eng = HelpEngine()
+    per_topic = {t.id: 0 for t in TOPICS}
+    for e in eng.questions:
+        per_topic[e.topic.id] += 1
+        assert e.question[0].isupper() and e.terms, e.question
+    assert all(n >= 2 for n in per_topic.values()), per_topic
+    assert len(eng.questions) >= 200
+    assert len({e.question.lower() for e in eng.questions}) == len(eng.questions)  # no duplicates
+
+
+@pytest.mark.parametrize("query,topic", [
+    ("How do I run continuum removal?", "continuum_removal"),
+    ("band depth", "continuum_removal"),
+    ("savitzky", "smoothing"),
+    ("smoth spectra", "smoothing"),
+    ("fwhm sigma", "resample_sensor"),
+    ("sentinel offset", "reflectance_scaling"),
+    ("ndwi ndmi", "spectral_indices"),
+    ("parquet", "ml_export"),
+    ("water vapour", "raster_settings"),
+    ("my landsat bands are seperate files", "per_band_scenes"),
+    ("which metric should I use to classify a pixel", "similarity_metrics"),
+    ("api key", "help_assistant"),
+])
+def test_search_answers_with_the_best_question(eng, query, topic):
+    result = eng.search(query)
+    assert result.hits, query
+    assert result.answer.kind == "topic" and result.answer.topic.id == topic, (query, result.answer.topic)
+    assert result.hits[0].entry.topic.id == topic
+    assert result.hits[0].relevance == pytest.approx(1.0)
+    assert all(0.3 <= h.relevance <= 1.0 for h in result.hits)
+
+
+def test_search_agrees_with_answer_on_the_routing_table(eng):
+    for question in ("How do I smooth noisy ASD spectra?", "what is NDVI", "import usgs library", "3x3 average"):
+        assert eng.search(question).answer.topic is eng.answer(question).topic, question
+
+
+def test_live_search_completes_the_last_word(eng):
+    for prefix, topic in (("smo", "smoothing"), ("contin", "continuum_removal"), ("ndv", "spectral_indices")):
+        result = eng.search(prefix, live=True)
+        assert result.answer.kind == "topic" and result.answer.topic.id == topic, prefix
+
+
+def test_search_off_topic_lists_few_hits_and_no_answer(eng):
+    result = eng.search("what is the capital of france")
+    assert result.answer.kind == "suggestions" and result.hits == []  # sharing "what" is not a match
+    vague = eng.search("spectra stuff")
+    assert len(vague.hits) <= 12
+    assert eng.search("   ").answer.kind == "empty"
+    assert eng.search("hello").answer.kind == "greeting"
+
+
+def test_search_keeps_topics_diverse(eng):
+    result = eng.search("how do I resample spectra", limit=12, per_topic=3)
+    counts = {}
+    for h in result.hits:
+        counts[h.entry.topic.id] = counts.get(h.entry.topic.id, 0) + 1
+    assert max(counts.values()) <= 3
 
 
 def test_tokenize_and_stem():
@@ -232,25 +296,86 @@ def test_flowchart_renders_every_topic(qapp):
                 assert not img.isNull() and img.height() > 60, t.id
 
 
-def test_help_window_answers_and_browses(qapp):
+def test_flowchart_view_paints_natively_and_reflows(qapp):
+    from spectral_library_manager.widgets.flowchart import FlowchartView
+
+    view = FlowchartView()
+    view.set_nodes(TOPICS_BY_ID["sample_suggestion"].flow, dark=False)  # several decisions with notes
+    view.show()
+    heights = {}
+    for width in (300, 700):  # compact (notes inside boxes) and wide (notes beside)
+        view.resize(width, 10)
+        qapp.processEvents()
+        heights[width] = view.heightForWidth(width)
+        assert view.minimumHeight() == heights[width] > 100
+        pixmap = view.grab()
+        assert not pixmap.isNull() and pixmap.width() >= width
+    assert heights[300] > heights[700] * 0.8  # wrapping in a narrow view makes it taller, not clipped
+    view.set_nodes([])
+    assert view.heightForWidth(500) == 0
+
+
+def test_help_window_answers_one_question_at_a_time(qapp):
+    from spectral_library_manager.widgets.help_assistant import ROLE_TOPIC, HelpAssistantWindow
+
+    w = HelpAssistantWindow()
+    w.resize(1180, 780)
+    assert w.isSizeGripEnabled() and w.minimumWidth() >= 500
+    assert w.results.count() >= 5 and w.results_title.text() == "Popular questions"
+    w.ask("How do I run continuum removal?")
+    text = w.browser.toPlainText()
+    assert "Continuum removal" in text and "Theory" in text and "How to do it" in text
+    assert w.save_flow_button.isEnabled() and w._last_flow and not w.flow_panel.isHidden()
+    assert w.flow_view.nodes() == [tuple(n) + ("",) * (3 - len(n)) for n in TOPICS_BY_ID["continuum_removal"].flow]
+    assert w.results.currentRow() == 0 and w.results.item(0).data(ROLE_TOPIC) == "continuum_removal"
+    # one answer at a time: a new question replaces the previous answer
+    w.ask("how do I smooth noisy spectra")
+    assert "Savitzky" in w.browser.toPlainText() and "Clark & Roush" not in w.browser.toPlainText()
+    # clicking another question of the list shows that question's answer
+    other = next(i for i in range(w.results.count()) if w.results.item(i).data(ROLE_TOPIC) != "smoothing")
+    other_topic = TOPICS_BY_ID[w.results.item(other).data(ROLE_TOPIC)]
+    w.results.setCurrentRow(other)
+    assert other_topic.title in w.browser.toPlainText() and "Savitzky" not in w.browser.toPlainText()
+    # live search while typing
+    w.question_edit.setText("band dep")
+    w._live_search()
+    assert "Continuum removal" in w.browser.toPlainText() and w.results_title.text() == "Best matches"
+    # guide topics
+    w.show_topic("spectral_indices")
+    assert "NDVI" in w.browser.toPlainText()
+    # off-topic
+    w.ask("what is the capital of france")
+    assert "Did you mean" in w.browser.toPlainText() and w.flow_panel.isHidden()
+    w.clear()
+    assert "How can I help" in w.browser.toPlainText() and w.question_edit.text() == ""
+
+
+def test_help_answer_document_contains_the_flowchart(qapp):
     from spectral_library_manager.widgets.help_assistant import HelpAssistantWindow
 
     w = HelpAssistantWindow()
-    assert w.isSizeGripEnabled() and w.minimumWidth() >= 500
+    w.ask("How do I resample spectra to Sentinel-2?")
+    doc = w.answer_document()
+    assert "Process chain" in doc.toPlainText() and "Gaussian" in doc.toPlainText()
+
+
+def test_narrow_help_window_stacks_answer_and_flowchart(qapp):
+    from qgis.PyQt.QtCore import Qt
+
+    from spectral_library_manager.widgets.help_assistant import HelpAssistantWindow
+
+    w = HelpAssistantWindow()
+    w.resize(700, 700)
+    w.show()
+    qapp.processEvents()
     w.ask("How do I run continuum removal?")
-    text = w.browser.toPlainText()
-    assert "Continuum removal" in text and "Theory" in text and "Process chain" in text
-    assert w.save_flow_button.isEnabled() and w._last_flow
-    w.show_topic("smoothing")
-    assert "Savitzky" in w.browser.toPlainText()
-    w._filter_topics("ndvi")
-    visible = [w.tree.topLevelItem(i).child(j).text(0) for i in range(w.tree.topLevelItemCount())
-               for j in range(w.tree.topLevelItem(i).childCount()) if not w.tree.topLevelItem(i).child(j).isHidden()]
-    assert any("indices" in v.lower() for v in visible)
-    w.ask("what is the capital of france")
-    assert "Did you mean" in w.browser.toPlainText()
-    w.clear()
-    assert "How can I help" in w.browser.toPlainText()
+    w._fit_answer_orientation()
+    assert w.answer_split.orientation() == Qt.Orientation.Vertical
+    w.resize(1400, 800)
+    qapp.processEvents()
+    w._fit_answer_orientation()
+    assert w.answer_split.orientation() == Qt.Orientation.Horizontal
+    w.close()
 
 
 def test_context_help_adds_help_button(qapp):

@@ -1,5 +1,73 @@
 # Changelog
 
+## 1.7.0
+
+### Help assistant redesigned around a question database
+
+- The help window is no longer a chat transcript. Typing a question or a few
+  keywords ranks a database of 244 answered questions as you type (an
+  unfinished last word is completed, so "smo" already finds smoothing). The
+  answer of the best-ranked question opens, one answer at a time, and any
+  other question in the list is one click away. Every topic stays reachable
+  under "Guide topics".
+- Ranking (`HelpEngine.search`): each question scores its topic's BM25
+  relevance plus its own IDF-weighted overlap with the query and its string
+  similarity. Each topic contributes at most three questions to the list, and
+  each question shows a relevance bar. A question that shares only "what" or
+  "how" with the guide is not counted as a match.
+- The answer shows the text and the process-chain flowchart side by side, or
+  stacked in a narrow window. "Save answer as PDF" includes the flowchart.
+
+### Sharp flowcharts
+
+- Flowcharts are now painted as vectors directly on screen
+  (`FlowchartView`) instead of being a scaled bitmap inside the text, so text
+  is crisp at any screen scaling. They re-flow when resized: in a narrow
+  panel a decision's branch moves inside its box. Saved PNGs are rendered
+  from the same vector drawing at 3x resolution.
+
+### Technical corrections to the guide
+
+- Reflectance scaling: the Sentinel-2 rule is now stated in full,
+  (DN + BOA_ADD_OFFSET) / QUANTIFICATION_VALUE, and the Landsat rule applies
+  to the SR bands only. The page now covers the "already reflectance" case
+  (99th percentile ≤ 1.5) and the exact offset check (1st percentile of
+  positive values below -0.02).
+- SAM is invariant to a multiplicative brightness factor, not to an additive
+  offset. Correlation is invariant to positive gain and to offset. SID now
+  gives its definition (p_i = a_i / Σ a_j, symmetric Kullback-Leibler
+  divergence) and its brightness invariance.
+- Spectral response convolution: Gaussian SRFs are an approximation of real
+  responses. The integration is clipped to the measured range, and the NaN
+  rule (more than half the response area on missing data) is stated exactly.
+- Continuum removal: hull vertices are local maxima, but not every local
+  maximum is a hull vertex. Band depth is not linear in abundance (grain size
+  and moisture matter). The page explains the difference between a global
+  hull and a local continuum.
+- Normalization: it removes multiplicative brightness (illumination,
+  shading), not moisture or grain-size shape changes. A new note gives the
+  exact L2 and SAM relation (distance = 2 sin(θ/2)).
+- Savitzky-Golay: the filter assumes evenly spaced bands. The page now
+  explains the trade-off between window and polynomial order, and gives the
+  defaults (w = 11, p = 2).
+- Window averaging: the √N noise gain only holds for uncorrelated noise, and
+  neighbouring pixels share signal through the point-spread function. The
+  envelope shows heterogeneity, not measurement uncertainty.
+- Indices:
+  - NDMI is now credited to Hardisky et al. (1983) and Wilson & Sader (2002),
+    not Gao (1996), whose NDWI uses 1240 nm.
+  - The NBR "dry soil" claim is removed.
+  - Missing references are added for NBR, BSI, NDSI, ExG and VARI.
+  - The REP display conditions and the sparse-band (40 nm) rule now match
+    the code, and so does the low-reflectance cut-off (2 %).
+- Sample-type suggestion: the order of tests and the thresholds now match
+  the code, including the RGB branch. The flowchart gained the "NIR
+  measured?" step.
+- Also corrected: the import unit-detection rules, the soil and leaf
+  absorption features of the examples, the plot's water-vapour bands (weaker
+  bands near 940 and 1140 nm are now mentioned), the nominal hyperspectral
+  sensor grids, and what online mode sends.
+
 ## 1.6.0
 
 ### Help assistant

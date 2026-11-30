@@ -167,11 +167,15 @@ The headless harness covers these. Re-check them by hand in the real GUI.
       Mapping): the plot background, text, chips and table are all
       readable.
 
-### 6d. Help assistant (1.6)
+### 6d. Help assistant (1.6, question database 1.7)
 
 - [ ] F1 in the dock and in each dialog opens the help window on the right topic; the Help button in each dialog does the same.
-- [ ] Ask "How do I run continuum removal?": the answer shows Theory, How to do it and a Process chain flowchart; Save flowchart writes a PNG.
-- [ ] Ask with a typo ("smoth spectra") and an off-topic question: the typo is understood; the off-topic question gets suggestions.
+- [ ] Ask "How do I run continuum removal?": the answer shows Theory and How to do it, and the Process chain panel shows the flowchart; Save flowchart writes a PNG.
+- [ ] Type keywords slowly ("smo", "band dep", "sentinel offs"): the question list re-ranks as you type and the best answer opens without pressing Enter.
+- [ ] Click another question in the list: only that answer is shown (no transcript to scroll).
+- [ ] Ask with a typo ("smoth spectra") and an off-topic question: the typo is understood; the off-topic question shows "No confident answer" and no matches.
+- [ ] Flowchart text is sharp at 100 %, 125 % and 150 % Windows display scaling; in a narrow window the answer and flowchart stack and decision notes move inside their boxes.
+- [ ] Save answer as PDF: the PDF contains the answer text and the flowchart.
 - [ ] Resize, maximise and close the help window; it reopens at the same size.
 - [ ] Optional: with the anthropic package and an API key, set Answers from to Claude online and ask a general question; the answer has a flowchart when it is about a process.
 - [ ] Help > Pop out into a resizable window floats the dock; unchecking docks it again.

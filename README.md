@@ -45,8 +45,9 @@ convolved to EnMAP's own bands and ranked by spectral angle.*
   cross-library resampling and spectral indices.
 - **From image to training data**: save pixels with their location, pin and
   compare them, and export balanced CSV/Parquet tables.
-- **Help assistant**: ask anything; process answers include the theory, the
-  steps and a flowchart of the process chain. It works offline, and can
+- **Help assistant**: type a question or keywords and the best of 244
+  answered questions opens as you type. Process answers include the theory,
+  the steps and a flowchart of the process chain. It works offline, and can
   optionally use Claude online.
 - **Comfortable to use**: the dock adapts to its width, can pop out into a
   resizable window, follows QGIS's light or dark theme, and every dialog has
@@ -122,34 +123,47 @@ free window you can place and size anywhere.
 ![Help assistant answering a processing question](docs/screenshots/07_help_assistant.png)
 
 Press **F1** (or **Help ▸ Ask the help assistant**, or **Plugins ▸ Spectral
-Manager ▸ Spectral Manager Help Assistant**) and ask anything in your own
-words. For example:
+Manager ▸ Spectral Manager Help Assistant**), then type a question in your
+own words or just a few keywords:
 
 - "How do I run continuum removal?"
-- "Resample my ASD spectra to Sentinel-2"
-- "What is the spectral angle mapper?"
-- "My Landsat bands are separate files"
-- "Why is my reflectance negative?"
+- "band depth"
+- "sentinel offset"
+- "My Landsat bands are seperate files" (typos are fine)
+
+The assistant searches a **database of 244 answered questions**. The list on
+the left is re-ranked as you type, with a relevance bar for each question,
+and the answer to the best match opens on the right. You see one answer at a
+time, not a growing chat. Click any other question in the list to read its
+answer instead, or browse the 34 topics under **Guide topics**.
 
 For a processing question, the answer gives:
 
 1. the **theory** (formulas and key references);
 2. the **steps** in the plugin;
-3. a **flowchart of the process chain**: inputs, processing steps, decisions
-   with their side branches, and outputs.
+3. a **flowchart of the process chain** next to the text: inputs, processing
+   steps, decisions with their side branches, and outputs.
 
-![Flowchart of a process chain](docs/screenshots/08_help_flowchart.png)
+![Typing keywords: the best question's answer and its decision flowchart](docs/screenshots/08_help_flowchart.png)
 
-**How it works.** The built-in engine is natural-language search over the
-plugin's user guide (34 topics). It runs offline, and works like this:
+Flowcharts are drawn as vector graphics directly on screen, so they stay
+sharp at any display scaling. In a narrow window the text and the chart
+stack, and decision branches move inside their boxes.
 
-- **Reading the question**: spelling mistakes are corrected ("smoth",
+**How it works.** The built-in engine runs offline:
+
+- **Reading the query**: spelling mistakes are corrected ("smoth",
   "spectral angel mapper"), domain synonyms are understood ("denoise" means
-  smoothing, "classify" means matching), and words are reduced to their stems.
-- **Finding the topic**: guide topics are ranked with BM25.
-- **Shaping the answer**: the question's intent (how-to or explanation)
-  decides which parts are shown. Questions outside the guide get suggestions
-  instead of a guess.
+  smoothing, "classify" means matching), words are reduced to their stems,
+  and an unfinished last word is completed while you type ("smo" finds
+  smoothing).
+- **Ranking the questions**: each question scores its guide topic's BM25
+  relevance plus how much of your query it covers itself (IDF-weighted
+  overlap and string similarity). Each topic contributes at most three
+  questions to the list.
+- **Shaping the answer**: the query's intent (how-to or explanation) decides
+  which parts are shown. A query the guide cannot answer gets "No confident
+  answer" and topic suggestions, not a guess.
 
 **Optional online answers.** Set "Answers from" to *Automatic* or *Claude
 online* to answer questions beyond the guide. These answers use Claude
@@ -157,13 +171,13 @@ online* to answer questions beyond the guide. These answers use Claude
 it returns is drawn the same way. This needs the optional `anthropic`
 package (Settings ▸ Install Dependencies) and an API key.
 
-Only your question, the recent conversation and the guide text are sent;
-nothing from your data or project. The key is read from `ANTHROPIC_API_KEY`
+Only your question, your last few questions and answers, and the guide text
+are sent; nothing from your data or project. The key is read from `ANTHROPIC_API_KEY`
 or entered in the help window. It is stored only if you choose to remember
 it, and then unencrypted in the QGIS settings.
 
-You can also browse every topic in the guide pane, follow related topics,
-copy answers, save a flowchart as PNG, or save the conversation as PDF.
+You can also follow related topics, copy an answer, save a flowchart as
+PNG, or save an answer (with its flowchart) as PDF.
 Every dialog has a **Help** button that opens the assistant on that topic.
 
 ## Feature reference
@@ -253,7 +267,7 @@ Add your own in Tools ▸ Sensor profiles.
 | Key | Action |
 | --- | --- |
 | F1 | Help assistant (on the current dialog's topic inside a dialog) |
-| Ctrl+L | Focus the question box in the help assistant |
+| Ctrl+F or Ctrl+L | Focus the search box in the help assistant |
 | Delete | Delete the selected spectra (asks first) |
 | Ctrl/Shift + click | Plot several spectra |
 | Ctrl+A | Select all visible rows |
@@ -277,7 +291,7 @@ The plugin is exercised end to end inside QGIS 4.0.3 with real data:
   metadata convention (ENVI with bad bands and scale factors, NetCDF
   wavelength cubes, RGBA photos, scaled UInt16, JPEG2000, COG, ERDAS IMG).
 
-Automated tests: 341 unit and widget tests, run under both PyQt5 and PyQt6.
+Automated tests: 361 unit and widget tests, run under both PyQt5 and PyQt6.
 
 ## Installing
 

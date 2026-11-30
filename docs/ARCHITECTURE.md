@@ -54,7 +54,8 @@ spectral_library_manager/
     save_pixel_dialog.py        save a picked pixel (and pins) as located library samples
     flow_layout.py              wrapping layout for chip rows
     flowchart.py                QPainter flowchart renderer for process chains (help answers, Save flowchart)
-    help_assistant.py           resizable help window, online settings, install_context_help() for dialogs
+    help_assistant.py           resizable help window: live-ranked question list, one answer, flowchart panel;
+                                online settings; install_context_help() for dialogs
   dockwidget.py     The dock: store header, one grouped toolbar, hint line, and a responsive
                     work area (3 columns wide / 2 medium / stacked narrow).
                     Owns the single SpectralLibraryStore, the per-layer raster analysis cache,

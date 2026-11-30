@@ -151,9 +151,10 @@ TOPICS: tuple[Topic, ...] = (
         ),
         theory=(
             "<p>The examples are synthetic but built from documented spectral features: chlorophyll absorption "
-            "near 450 and 670 nm, the red edge near 700-750 nm, the NIR plateau, leaf-water absorption near 1450 "
-            "and 1940 nm, and for soils an iron-oxide feature near 880 nm and clay/water features near 1400, 1900 "
-            "and 2200 nm. They are not measurements.</p>"
+            "near 450 and 670 nm, the red edge near 700-750 nm, the NIR plateau, leaf-water absorption near 970, "
+            "1200, 1450 and 1940 nm, and for soils the broad iron-oxide feature near 860-920 nm (hematite, "
+            "goethite), O-H and H2O features near 1400 and 1900 nm, and the Al-OH clay feature near 2200 nm. "
+            "They are not measurements.</p>"
         ),
         steps=("Open a store.", "Choose Import > Example soil & vegetation spectra.", "Select spectra in the table to plot them."),
         flow=(("ui", "Import menu"), ("process", "Create 'Quick start' library"), ("output", "8 example spectra ready to plot")),
@@ -173,9 +174,11 @@ TOPICS: tuple[Topic, ...] = (
         ),
         theory=(
             "<p>Every importer produces (sample, spectrum) pairs and then runs the same data-driven clean-up: "
-            "wavelengths are sorted and duplicates averaged, micrometres are converted to nanometres when the "
-            "values are below 30, percent reflectance (values above 1.5) is converted to 0-1, and edge bands that "
-            "were never measured are trimmed. Every change is listed in the import report.</p>"
+            "wavelengths are sorted and duplicates averaged; a grid whose longest wavelength is below 30 is "
+            "taken as micrometres and converted to nanometres; a spectrum whose 99th percentile lies between 1.5 "
+            "and 150 is taken as percent reflectance and divided by 100 (real reflectance tops out near 1.0-1.1 "
+            "even for fresh snow); and edge bands that were never measured are trimmed. Every change is listed "
+            "in the import report.</p>"
             "<p>Re-importing the same file is safe: identical spectra are skipped, while a new measurement of an "
             "existing sample code is kept as a repeat measurement.</p>"
         ),
@@ -362,12 +365,17 @@ TOPICS: tuple[Topic, ...] = (
         theory=(
             "<p><b>Order of rules:</b> (1) GDAL scale/offset in the file (applied by QGIS itself); (2) ENVI "
             "'reflectance scale factor'; (3) product rules recognised from the product id: Landsat Collection-2 "
-            "Level-2 SR = DN x 0.0000275 - 0.2; Sentinel-2 L2A from baseline 04.00 (25 Jan 2022) = (DN - 1000) / "
-            "10000; (4) 8-bit images = DN / 255, flagged as relative brightness; (5) otherwise the 99th "
-            "percentile of a decimated read decides: above 150 means DN / 10000, 1.5-150 means percent.</p>"
-            "<p><b>Offset check:</b> many distributors (for example the earth-search COGs) have already removed "
-            "the Sentinel-2 -1000 offset. If applying it would make the 1st percentile of the image clearly "
-            "negative, the offset is dropped and the note says so.</p>"
+            "Level-2 SR bands = DN x 0.0000275 - 0.2 (the thermal ST bands use a different rule and are not "
+            "spectral reflectance); Sentinel-2 L2A = (DN + BOA_ADD_OFFSET) / QUANTIFICATION_VALUE, which is "
+            "(DN - 1000) / 10000 from processing baseline 04.00 (products from 25 Jan 2022) and DN / 10000 "
+            "before; (4) 8-bit images = DN / 255, flagged as relative brightness; (5) otherwise the 99th "
+            "percentile of a decimated read decides: above 150 means DN / 10000, 1.5-150 means percent, and 1.5 "
+            "or less means the values are already 0-1 reflectance. Rules 4 and 5 are guesses and are flagged as "
+            "such.</p>"
+            "<p><b>Offset check:</b> some distributors (the earth-search COGs, for example) harmonise "
+            "Sentinel-2 data by removing the -1000 offset while the product id still names a 04.00+ baseline. "
+            "If applying the offset would make the 1st percentile of the image's positive values fall below "
+            "-0.02 reflectance, the offset is dropped and the note says so.</p>"
             "<p>Deciding per layer (not per pixel) matters: per-pixel guessing scales a dark water pixel (DN about "
             "100) as 'percent' and a bright soil pixel as DN / 10000 in the same image.</p>"
         ),
@@ -427,10 +435,12 @@ TOPICS: tuple[Topic, ...] = (
             "mean and a +/- 1 standard deviation envelope."
         ),
         theory=(
-            "<p>Averaging N independent pixels reduces random sensor noise by about the square root of N (3x3 "
-            "gives about 3x better SNR), at the cost of spatial detail and the risk of mixing materials at "
-            "edges. The standard deviation shows within-window heterogeneity: a wide envelope means a mixed or "
-            "edge window. No-data pixels are ignored.</p>"
+            "<p>Averaging N pixels reduces <i>uncorrelated</i> random noise by a factor of √N (at most 3x for "
+            "3x3, 5x for 5x5). Neighbouring pixels share signal through the sensor's point-spread function and "
+            "any resampling, so the real gain is smaller; the cost is spatial detail and the risk of mixing "
+            "materials at edges. The envelope is the per-band standard deviation of the valid pixels: it shows "
+            "within-window heterogeneity (a wide envelope means a mixed or edge window), not measurement "
+            "uncertainty. No-data pixels are ignored.</p>"
         ),
         steps=("Pick a pixel.", "Choose 3x3 or 5x5 in the Window box of the pixel card (remembered for next time)."),
         flow=(
@@ -500,11 +510,15 @@ TOPICS: tuple[Topic, ...] = (
             "<p>A sensor band does not sample one wavelength; it integrates reflectance R(λ) weighted by its "
             "relative spectral response S(λ):</p>"
             "<p><b>R_band = ∫ S(λ) R(λ) dλ / ∫ S(λ) dλ</b></p>"
-            "<p>S is modelled as a Gaussian with the band's FWHM (σ = FWHM / 2.355). The integral is evaluated "
-            "with the trapezoidal rule on a dense grid (step ≤ σ/10) over ± 4σ, onto which the source is linearly "
-            "interpolated, so the result does not depend on how evenly the source is sampled. Bands whose centre "
-            "lies outside the measured range, or whose response falls mostly on missing data, return NaN rather "
-            "than an extrapolated value.</p>"
+            "<p>S is modelled as a Gaussian centred on the band centre with the band's FWHM "
+            "(σ = FWHM / (2√(2 ln 2)) ≈ FWHM / 2.355). Real multispectral responses are flat-topped or "
+            "asymmetric, so a Gaussian is an approximation; for exact work enter the official band table as a "
+            "custom sensor. The integral is evaluated with the trapezoidal rule over ± 4σ (99.99 % of the "
+            "Gaussian's area), clipped to the measured range, on a dense grid (step ≤ σ/10 and ≤ the source's "
+            "sampling interval) onto which the source is linearly interpolated, so the result does not depend "
+            "on how evenly the source is sampled. A band whose centre lies outside the measured range, or whose "
+            "response has more than half its area on missing data, returns NaN rather than an extrapolated "
+            "value.</p>"
         ),
         steps=(
             "Select the spectra in the table.",
@@ -537,12 +551,17 @@ TOPICS: tuple[Topic, ...] = (
             "and shape regardless of overall brightness."
         ),
         theory=(
-            "<p>The <b>continuum</b> is the upper convex hull of the spectrum: straight segments connecting local "
-            "maxima so that no point lies above it. Continuum-removed reflectance is</p>"
+            "<p>The <b>continuum</b> C(λ) is the upper convex hull of the (λ, R) points: straight segments "
+            "between hull vertices (which are always local maxima) such that no point lies above it. "
+            "Continuum-removed reflectance is</p>"
             "<p><b>R_cr(λ) = R(λ) / C(λ)</b></p>"
-            "<p>which equals 1 on the hull and dips below 1 inside absorption features. <b>Band depth</b> = 1 - "
-            "R_cr at the band centre is linked to the abundance of the absorber (Clark & Roush 1984), for example "
-            "clay minerals near 2200 nm, iron oxides near 900 nm and chlorophyll near 670 nm.</p>"
+            "<p>which equals 1 on the hull and dips below 1 inside absorption features. <b>Band depth</b> "
+            "D = 1 - R_cr at the band minimum increases with the abundance of the absorber, but not linearly: "
+            "grain size, moisture and mixing also change it (Clark & Roush 1984). Typical features: chlorophyll "
+            "near 670 nm, iron oxides near 860-920 nm, and the Al-OH clay feature near 2200 nm.</p>"
+            "<p>The plugin fits one hull to the whole spectrum. Studies of a single feature often fit a local "
+            "continuum between that feature's shoulders; the two agree whenever both shoulders are hull "
+            "vertices.</p>"
         ),
         steps=(
             "Select the spectra.",
@@ -568,14 +587,18 @@ TOPICS: tuple[Topic, ...] = (
         is_processing=True,
         summary="Rescales each spectrum to remove brightness (albedo/illumination) differences while keeping shape.",
         theory=(
-            "<ul><li><b>Divide by maximum</b>: R / max(R); the peak becomes 1.</li>"
-            "<li><b>Unit vector (L2)</b>: R / sqrt(Σ R²); makes Euclidean distance equivalent to angle-based "
-            "comparison.</li>"
-            "<li><b>Min-max</b>: (R - min) / (max - min); spans exactly 0-1, removes offset too.</li>"
-            "<li><b>Unit area</b>: R / ∫ R dλ (trapezoidal, over measured bands); compares spectra as "
+            "<ul><li><b>Divide by maximum</b>: R / max|R|; the peak becomes 1.</li>"
+            "<li><b>Unit vector (L2)</b>: R / sqrt(Σ R²). For two unit vectors the Euclidean distance is "
+            "2 sin(θ/2), a monotonic function of the spectral angle θ, so distance-based methods then rank like "
+            "SAM.</li>"
+            "<li><b>Min-max</b>: (R - min) / (max - min); spans exactly 0-1 and also removes an additive "
+            "offset.</li>"
+            "<li><b>Unit area</b>: R / ∫ R dλ (trapezoidal rule over the measured bands); compares spectra as "
             "distributions.</li></ul>"
-            "<p>Normalization removes multiplicative brightness effects (shadow, moisture darkening, grain size "
-            "in part); use it before shape-based comparisons or ML on mixed-illumination data.</p>"
+            "<p>The first, second and fourth methods remove a <i>multiplicative</i> brightness factor such as "
+            "illumination or topographic shading. They do not remove shape changes: wetting or a change in grain "
+            "size alters absorption depths, not just overall brightness. Use normalization before shape-based "
+            "comparison or ML on data with mixed illumination.</p>"
         ),
         steps=("Select spectra.", "Right-click > Process > Normalize > choose a method.", "Normalized copies are saved as new spectra."),
         flow=(
@@ -598,10 +621,13 @@ TOPICS: tuple[Topic, ...] = (
             "the shape of absorption features."
         ),
         theory=(
-            "<p>For each band, a polynomial of order p is least-squares fitted to the w neighbouring bands (w "
-            "odd, w &gt; p) and its value at the centre replaces the original. This is equivalent to convolution "
-            "with fixed coefficients (Savitzky & Golay 1964). Compared with a moving average it preserves peak "
-            "height and width much better. Larger w smooths more; p = 2-3 preserves features.</p>"
+            "<p>For each band, a polynomial of order p is least-squares fitted to the w bands centred on it (w "
+            "odd, w &gt; p) and the fitted value at the centre replaces the original. On evenly spaced bands this "
+            "equals a convolution with fixed coefficients (Savitzky & Golay 1964), which is why the filter "
+            "assumes a near-uniform band spacing, as spectrometer grids have. Compared with a moving average of "
+            "the same width it preserves peak height and width much better. Larger w smooths more; for a given "
+            "w, a higher p follows narrow features more closely but removes less noise (p = 2 is the usual "
+            "choice). The default is w = 11, p = 2.</p>"
             "<p>Missing (NaN) bands are bridged linearly for the fit and restored afterwards, so a gap stays a "
             "gap instead of spreading across the window.</p>"
         ),
@@ -662,7 +688,8 @@ TOPICS: tuple[Topic, ...] = (
         is_processing=True,
         summary="The Show box transforms the plotted curves only (nothing is saved): reflectance, continuum removed, ÷ max, or dR/dλ.",
         theory=(
-            "<p>The <b>first derivative</b> dR/dλ (central differences, shown per µm) peaks where reflectance "
+            "<p>The <b>first derivative</b> dR/dλ (second-order central differences, valid on uneven grids, "
+            "shown per µm) peaks where reflectance "
             "rises fastest: on vegetation the main peak is the red edge (about 700-740 nm), whose position "
             "shifts with chlorophyll. Derivatives also remove constant offsets and sharpen absorption shoulders, "
             "but amplify noise, so smooth first if needed.</p>"
@@ -699,13 +726,16 @@ TOPICS: tuple[Topic, ...] = (
             "(Match by): spectral angle, correlation, RMSE or spectral information divergence."
         ),
         theory=(
-            "<ul><li><b>Spectral Angle Mapper (SAM)</b>: θ = arccos( a·b / (|a||b|) ), in degrees. Insensitive "
-            "to a constant brightness factor (illumination, albedo). Lower is closer (Kruse et al. 1993).</li>"
-            "<li><b>Correlation (r)</b>: Pearson correlation of the two spectra; insensitive to gain and offset. "
-            "Higher is closer.</li>"
+            "<ul><li><b>Spectral Angle Mapper (SAM)</b>: θ = arccos( a·b / (|a||b|) ), in degrees. Invariant to "
+            "a multiplicative brightness factor (illumination, shading), but not to an additive offset such as "
+            "residual path radiance. Lower is closer (Kruse et al. 1993).</li>"
+            "<li><b>Correlation (r)</b>: Pearson correlation of the two spectra; invariant to a positive gain "
+            "and to an additive offset, so it compares shape only. Higher is closer.</li>"
             "<li><b>RMSE</b>: sqrt(mean((a-b)²)); sensitive to absolute brightness. Lower is closer.</li>"
-            "<li><b>SID</b>: spectra as probability distributions p, q; SID = Σ p log(p/q) + Σ q log(q/p) "
-            "(Chang 2000). Lower is closer.</li></ul>"
+            "<li><b>SID</b>: each spectrum becomes a probability distribution over bands, p_i = a_i / Σ a_j "
+            "and q_i = b_i / Σ b_j; SID = Σ p_i ln(p_i/q_i) + Σ q_i ln(q_i/p_i), the symmetric "
+            "Kullback-Leibler divergence (Chang 2000). Like SAM it is invariant to a brightness factor; "
+            "non-positive values are left out. Lower is closer.</li></ul>"
             "<p><b>Alignment:</b> when the image's band FWHMs are known (or a sensor was chosen), each library "
             "spectrum is first convolved to the image bands, the physically correct comparison. Otherwise both "
             "are compared at the coarser spectrum's own bands within their overlap; values are never invented "
@@ -731,7 +761,8 @@ TOPICS: tuple[Topic, ...] = (
         ),
         references=(
             "Kruse, F.A. et al. (1993) The Spectral Image Processing System (SIPS), Remote Sens. Environ. 44.",
-            "Chang, C.-I. (2000) An information-theoretic approach to spectral variability, IEEE TIT 46.",
+            "Chang, C.-I. (2000) An information-theoretic approach to spectral variability, similarity, and "
+            "discrimination for hyperspectral image analysis, IEEE Trans. Inf. Theory 46(5).",
         ),
         related=("pick_pixel", "resample_sensor", "normalization"),
     ),
@@ -748,19 +779,29 @@ TOPICS: tuple[Topic, ...] = (
         ),
         theory=(
             "<p>Broadband equivalents are mean reflectance in windows: blue 450-510, green 540-580, red 640-680, "
-            "NIR 780-880, SWIR1 1550-1750, SWIR2 2080-2350 nm (sparse sensors use the band inside the window, "
-            "never a value interpolated across a gap).</p>"
-            "<ul><li>NDVI = (NIR - red)/(NIR + red), Rouse 1974: vegetation vigour.</li>"
-            "<li>NDWI = (green - NIR)/(green + NIR), McFeeters 1996: open water &gt; 0.</li>"
-            "<li>NDMI = (NIR - SWIR1)/(NIR + SWIR1): canopy and soil water.</li>"
-            "<li>NBR = (NIR - SWIR2)/(NIR + SWIR2): burn severity, dry soil.</li>"
-            "<li>BSI = ((SWIR1 + red) - (NIR + blue)) / (sum): bare soil &gt; 0.</li>"
-            "<li>NDSI = (green - SWIR1)/(green + SWIR1): snow &gt; 0.4.</li>"
-            "<li>CAI = 100 x (0.5(R2.0 + R2.2) - R2.1 µm), Nagler 2003: crop residue vs soil (hyperspectral only).</li>"
-            "<li>REP = 700 + 40 ((R670 + R780)/2 - R700)/(R740 - R700), Guyot & Baret 1988: red-edge position.</li>"
-            "<li>ExG = 2g - r - b (chromatic coordinates) and VARI = (G - R)/(G + R - B): RGB-only greenness.</li></ul>"
-            "<p>Ratios are not reported when both terms are below about 1 % reflectance (deep water, shadow), "
-            "where they are noise.</p>"
+            "NIR 780-880, SWIR1 1550-1750, SWIR2 2080-2350 nm. Dense spectra are averaged on a 1 nm grid; a "
+            "sparse sensor uses its band(s) inside the window, or the nearest band within 40 nm of it, and never "
+            "a value interpolated across a wider gap.</p>"
+            "<ul><li>NDVI = (NIR - red)/(NIR + red) (Rouse et al. 1974): green vegetation amount and vigour.</li>"
+            "<li>NDWI = (green - NIR)/(green + NIR) (McFeeters 1996): open water &gt; 0. Not to be confused with "
+            "Gao's (1996) NDWI, which uses 860 and 1240 nm.</li>"
+            "<li>NDMI = (NIR - SWIR1)/(NIR + SWIR1), with SWIR1 near 1.6 µm (Hardisky et al. 1983; Wilson & "
+            "Sader 2002): canopy water content.</li>"
+            "<li>NBR = (NIR - SWIR2)/(NIR + SWIR2) (Key & Benson 2006): burn severity, usually as the pre- minus "
+            "post-fire difference (dNBR).</li>"
+            "<li>BSI = ((SWIR1 + red) - (NIR + blue)) / ((SWIR1 + red) + (NIR + blue)) (Rikimaru et al. 2002): "
+            "bare soil &gt; 0.</li>"
+            "<li>NDSI = (green - SWIR1)/(green + SWIR1) (Hall et al. 1995): snow &gt; 0.4.</li>"
+            "<li>CAI = 100 x (0.5 (R2.0 + R2.2) - R2.1), with R the mean reflectance near 2.03, 2.10 and 2.21 µm "
+            "(Nagler et al. 2003; Daughtry 2001): positive for dry crop residue and litter (cellulose and lignin "
+            "absorb near 2.1 µm), near zero or negative for soil. Needs hyperspectral data.</li>"
+            "<li>REP = 700 + 40 ((R670 + R780)/2 - R700)/(R740 - R700) (Guyot & Baret 1988), the linear "
+            "four-point red-edge position in nm. Shown only for vegetation (NDVI &gt; 0.3), with bands within "
+            "8 nm of the four wavelengths, and when the result lies in 680-760 nm.</li>"
+            "<li>ExG = 2g - r - b on chromatic coordinates r = R/(R+G+B) etc. (Woebbecke et al. 1995) and "
+            "VARI = (G - R)/(G + R - B) (Gitelson et al. 2002): greenness for RGB-only data.</li></ul>"
+            "<p>A normalized difference is not reported when its two terms together are below 2 % reflectance "
+            "(deep water, shadow), because the ratio is then dominated by noise.</p>"
         ),
         flow=(
             ("input", "Spectrum (any sensor)"),
@@ -771,9 +812,14 @@ TOPICS: tuple[Topic, ...] = (
         ),
         references=(
             "Rouse et al. (1974) NASA SP-351.",
-            "McFeeters (1996) Int. J. Remote Sens. 17.",
-            "Nagler et al. (2003) Remote Sens. Environ. 87.",
-            "Guyot & Baret (1988) Proc. 4th Int. Coll. Spectral Signatures.",
+            "McFeeters (1996) Int. J. Remote Sens. 17(7).",
+            "Hardisky, Klemas & Smart (1983) Photogramm. Eng. Remote Sens. 49; Wilson & Sader (2002) Remote Sens. Environ. 80.",
+            "Key & Benson (2006) USDA Forest Service RMRS-GTR-164-CD.",
+            "Rikimaru, Roy & Miyatake (2002) Tropical Ecology 43(1).",
+            "Hall, Riggs & Salomonson (1995) Remote Sens. Environ. 54.",
+            "Nagler, Inoue, Glenn, Russ & Daughtry (2003) Remote Sens. Environ. 87.",
+            "Guyot & Baret (1988) Proc. 4th Int. Coll. Spectral Signatures, ESA SP-287.",
+            "Woebbecke et al. (1995) Trans. ASAE 38(1); Gitelson et al. (2002) Remote Sens. Environ. 80.",
         ),
         related=("sample_suggestion", "pick_pixel"),
     ),
@@ -789,16 +835,21 @@ TOPICS: tuple[Topic, ...] = (
             "suggestion, not a classification."
         ),
         theory=(
-            "<p>Order of tests: snow (NDSI &gt; 0.4 and bright green); water (near-black NIR &lt; 0.06 and SWIR "
-            "&lt; 0.04, or NDWI &gt; 0.2 with dark NIR and SWIR); vegetation (NDVI ≥ 0.5, or 0.3-0.5 without "
-            "soil signs); soil (BSI &gt; 0.1 or NDMI &lt; -0.1 or NDVI &lt; 0.3), unless CAI &gt; 3 indicates "
-            "dry crop residue. RGB photos use excess green. Calibrated on 40 real OSSL lab soils (all suggested "
-            "as soil). Mixed 30 m pixels (urban with trees) are correctly called 'vegetation' by NDVI, so treat "
-            "the suggestion as a hint.</p>"
+            "<p>Order of tests: (1) snow: NDSI &gt; 0.4 and green reflectance &gt; 0.3; (2) water: near-black "
+            "NIR (&lt; 0.06) and SWIR1 (&lt; 0.04), or NDWI &gt; 0.2 with NIR &lt; 0.12 and SWIR1 &lt; 0.05. "
+            "Water is tested before the ratio indices because they are noise on near-black targets; dark organic "
+            "soils are dark in the NIR too, but stay brighter in the SWIR. (3) Without NIR (RGB photos): "
+            "excess green &gt; 0.1 means vegetation. (4) Vegetation: NDVI ≥ 0.5, or NDVI 0.3-0.5 with no soil "
+            "sign (BSI &gt; 0.1 or NDMI &lt; -0.1). (5) Otherwise CAI &gt; 3 indicates dry crop residue or "
+            "litter (filed as vegetation); everything else is soil.</p>"
+            "<p>The thresholds come from the index literature and were checked on 40 real OSSL lab soils (all "
+            "suggested as soil). A mixed 30 m pixel, such as a street with trees, is often called vegetation "
+            "because NDVI responds strongly even to partial canopy, so treat the result as a hint.</p>"
         ),
         flow=(
             ("input", "Index values"),
             ("decision", "Snow or water signature?", "yes: snow_ice / water"),
+            ("decision", "NIR measured?", "no (RGB photo): vegetation if ExG > 0.1, otherwise soil"),
             ("decision", "NDVI ≥ 0.5, or 0.3-0.5 without soil signs?", "yes: vegetation"),
             ("decision", "CAI > 3?", "yes: vegetation (residue)"),
             ("output", "soil"),
@@ -886,9 +937,12 @@ TOPICS: tuple[Topic, ...] = (
             "(PNG/SVG/PDF) and exports the plotted values as CSV. Hover to read every curve's value."
         ),
         theory=(
-            "<p>Shaded regions mark VIS (400-700), NIR (700-1300), SWIR-1 (1300-1900) and SWIR-2 (1900-2500 nm). "
-            "Hatched bands at about 1340-1460 and 1790-1960 nm are atmospheric water-vapour absorption windows, "
-            "where field and airborne spectra are unreliable. The colour strip shows the visible spectrum.</p>"
+            "<p>Shaded regions mark VIS (400-700), NIR (700-1300), SWIR-1 (1300-1900) and SWIR-2 (1900-2500 nm), "
+            "a common convention (boundaries vary between authors). Hatched bands at about 1340-1460 and "
+            "1790-1960 nm are the strong atmospheric water-vapour absorption bands, where solar irradiance is "
+            "nearly zero and field, airborne and satellite spectra are unreliable. Weaker water-vapour bands "
+            "near 940 and 1140 nm are not hatched but also add noise. The colour strip shows the visible "
+            "spectrum.</p>"
         ),
         flow=(("ui", "Plot toolbar"), ("decision", "Action?", "zoom / pan / regions"), ("output", "Image or CSV file")),
         related=("display_modes",),
@@ -906,8 +960,10 @@ TOPICS: tuple[Topic, ...] = (
         theory=(
             "<p>Built-in: Sentinel-2 L1C/L2A (+10-band and 4-band stacks), Landsat 4-5 TM, 7 ETM+, 8/9 OLI "
             "(SR and TOA), MODIS 1-7, PlanetScope 4/8-band, MicaSense RedEdge, DJI P4 Multispectral, RGB camera, "
-            "and approximate EnMAP/PRISMA/EMIT grids. Multispectral values are the agencies' published centres "
-            "and widths.</p>"
+            "and approximate EnMAP/PRISMA/EMIT grids. Multispectral entries use the agencies' published centre "
+            "wavelengths and bandwidths, and the response is modelled as a Gaussian of that FWHM. The "
+            "hyperspectral grids are nominal; real images carry their own per-band wavelengths in the metadata, "
+            "and those are used whenever present.</p>"
         ),
         steps=("Tools > Sensor profiles...", "Pick a sensor to view it, or create one and enter/import rows.", "Save as custom."),
         flow=(("ui", "Sensor profiles"), ("input", "Band rows or CSV"), ("output", "Custom sensor usable everywhere")),
@@ -986,9 +1042,9 @@ TOPICS: tuple[Topic, ...] = (
             "<p>The offline engine normalises your question (spelling tolerance, synonyms, stemming), scores every "
             "topic with BM25 over titles, keywords, example questions and text, and composes the answer. For "
             "processing questions it always includes the theory and a flowchart of the process chain.</p>"
-            "<p>Online mode (optional) sends your question and the most relevant guide sections to Claude "
-            "(Anthropic) and draws the flowchart it returns. It needs the optional 'anthropic' package and an "
-            "API key; only your question and guide text are sent.</p>"
+            "<p>Online mode (optional) sends your question, the last few questions and answers, and this guide "
+            "to Claude (Anthropic) and draws the flowchart it returns. It needs the optional 'anthropic' package "
+            "and an API key; nothing else from your project or data is sent.</p>"
         ),
         steps=("Press F1 or click Help > Ask the help assistant.", "Type a question and press Enter, or browse topics on the left.", "Click related topics to follow up."),
         flow=(
@@ -1003,3 +1059,229 @@ TOPICS: tuple[Topic, ...] = (
 )
 
 TOPICS_BY_ID: dict[str, Topic] = {t.id: t for t in TOPICS}
+
+# The question database: questions users actually ask, each answered by one
+# topic. Together with every topic's own ``questions`` they are what the help
+# assistant searches and lists, best match first.
+QUESTION_BANK: dict[str, tuple[str, ...]] = {
+    "getting_started": (
+        "What can Spectral Manager do?",
+        "What is a spectral library?",
+        "What is the typical workflow?",
+        "Where do I start after installing the plugin?",
+    ),
+    "store": (
+        "What is a store?",
+        "Do I need to save my work?",
+        "Can I open the store in QGIS Browser?",
+        "How are spectra stored in the GeoPackage?",
+        "How do I switch to another store?",
+    ),
+    "libraries": (
+        "What is the difference between a library and a sample?",
+        "How do I organise field campaigns?",
+        "Can I delete a library and its spectra?",
+    ),
+    "quick_start": (
+        "Are the example spectra real measurements?",
+        "Which absorption features do the example spectra show?",
+    ),
+    "import_files": (
+        "Which file formats can I import?",
+        "How do I import a matrix CSV with one column per spectrum?",
+        "Are wavelength units converted automatically?",
+        "How is percent reflectance detected?",
+        "What happens if I import the same file twice?",
+        "Can I drag and drop files to import them?",
+        "How do I import an ENVI .sli spectral library?",
+    ),
+    "import_external": (
+        "How do I download spectra from ecosis.org?",
+        "Where do I get the USGS splib07 library?",
+        "How do I import the JPL ECOSTRESS spectral library?",
+        "Why do the ECOSTRESS and USGS tabs need a downloaded folder?",
+    ),
+    "spectra_table": (
+        "How do I select several spectra?",
+        "How do I search spectra by sample code?",
+        "Where are the processing tools?",
+        "How do I delete selected spectra?",
+    ),
+    "pick_pixel": (
+        "How do I read the spectrum of an image pixel?",
+        "How does pixel picking work?",
+        "Why does nothing happen when I click the map?",
+        "Do I need to select the raster layer first?",
+        "Can I pick pixels from a hyperspectral image such as EnMAP or PRISMA?",
+        "Which raster is read when several are loaded?",
+    ),
+    "supported_formats": (
+        "Does it work with GeoTIFF and COG?",
+        "Can I use ENVI images?",
+        "Does it read JPEG2000 Sentinel-2 bands?",
+        "Can I use RGB photos or orthomosaics?",
+        "Where do band wavelengths come from?",
+        "Why is a classified (paletted) raster refused?",
+        "Are alpha and bad bands ignored?",
+    ),
+    "raster_settings": (
+        "How do I tell the plugin which sensor my image comes from?",
+        "How do I type custom band wavelengths and FWHM?",
+        "How do I switch off water vapour bands?",
+        "How do I override the reflectance scale factor?",
+        "Where are raster settings saved?",
+    ),
+    "reflectance_scaling": (
+        "How are digital numbers converted to reflectance?",
+        "What is the Landsat Collection 2 scale factor?",
+        "Why does Sentinel-2 L2A have a -1000 offset?",
+        "Why are my reflectance values above 1?",
+        "Why does it say scaling assumed?",
+        "Why is scaling decided per layer and not per pixel?",
+        "How is an 8-bit image scaled?",
+    ),
+    "per_band_scenes": (
+        "How do I use Landsat bands stored as separate files?",
+        "How do I read a Sentinel-2 SAFE folder?",
+        "Why does it say single-band raster?",
+        "Can I use STAC downloads with one file per band?",
+        "Which resolution is used when a band exists at 10, 20 and 60 m?",
+    ),
+    "window_averaging": (
+        "Should I use a 3x3 or 5x5 window?",
+        "How much does averaging reduce noise?",
+        "What does the shaded envelope around the pixel mean?",
+        "Are no-data pixels included in the average?",
+    ),
+    "pins": (
+        "How do I compare several pixels on one plot?",
+        "How many pixels can I pin?",
+        "How do I remove pinned pixels?",
+    ),
+    "save_pixel": (
+        "How do I collect image endmembers?",
+        "Is the pixel location saved?",
+        "Can I save pinned pixels as well?",
+        "Why save image pixels instead of using lab spectra?",
+    ),
+    "resample_sensor": (
+        "What is spectral response function convolution?",
+        "How do I simulate Sentinel-2 bands from ASD spectra?",
+        "Why not just pick the reflectance at the band centre?",
+        "Why do some bands come back empty (NaN) after resampling?",
+        "Is the spectral response modelled as a Gaussian?",
+        "How is FWHM converted to sigma?",
+        "How do I resample to Landsat 8 OLI?",
+    ),
+    "continuum_removal": (
+        "How do I calculate band depth?",
+        "What is the convex hull continuum?",
+        "How do I compare clay absorption at 2200 nm?",
+        "Is continuum removal saved or only displayed?",
+        "Why is the continuum-removed spectrum 1 at the peaks?",
+    ),
+    "normalization": (
+        "What is the difference between max, L2, min-max and area normalization?",
+        "Does normalization remove moisture effects?",
+        "When should I normalize spectra?",
+        "Which normalization makes Euclidean distance behave like SAM?",
+    ),
+    "smoothing": (
+        "What window length and polynomial order should I use?",
+        "How does Savitzky-Golay smoothing work?",
+        "Does smoothing change the depth of absorption features?",
+        "What happens to missing bands when smoothing?",
+        "Why not use a moving average?",
+    ),
+    "cross_library_resample": (
+        "How do I put two libraries on the same wavelength grid?",
+        "What is the difference between interpolation and sensor resampling?",
+        "What happens outside the source wavelength range?",
+    ),
+    "display_modes": (
+        "How do I show the first derivative?",
+        "How do I find the red edge?",
+        "Does the display mode change my stored data?",
+        "How do I view continuum-removed spectra without saving them?",
+    ),
+    "quality_flags": (
+        "How is the quality flag decided?",
+        "What does unverified quality mean?",
+    ),
+    "similarity_metrics": (
+        "What is the difference between SAM and RMSE?",
+        "What is spectral information divergence?",
+        "Why is SAM insensitive to illumination?",
+        "How is a library spectrum compared with a multispectral pixel?",
+        "Which metric is best for matching image pixels?",
+        "How do I search all libraries for the best match?",
+        "Why do the matches look wrong?",
+    ),
+    "spectral_indices": (
+        "How is NDVI calculated?",
+        "What is the difference between NDWI and NDMI?",
+        "What is the cellulose absorption index?",
+        "How is the red edge position calculated?",
+        "Which indices work on RGB photos?",
+        "Why is an index missing for my pixel?",
+        "What is the bare soil index?",
+        "How do I detect snow?",
+    ),
+    "sample_suggestion": (
+        "How does the plugin decide between soil and vegetation?",
+        "How is water detected?",
+        "How is crop residue told apart from soil?",
+        "Is the sample-type suggestion a classification?",
+    ),
+    "link_features": (
+        "How do I connect samples to GPS points?",
+        "How do I copy feature locations to samples?",
+        "Which field is used to match sample codes?",
+    ),
+    "show_on_map": (
+        "How do I display sample locations?",
+        "Why are some samples not shown on the map?",
+    ),
+    "ml_export": (
+        "How do I export a training table for random forest?",
+        "How do I balance classes in the export?",
+        "Should I export at the native grid or simulate a sensor?",
+        "Why is Parquet not available?",
+    ),
+    "plot_tools": (
+        "How do I zoom into the plot?",
+        "How do I export the plotted spectra to CSV?",
+        "How do I copy the plot to the clipboard?",
+        "What do the VIS, NIR and SWIR regions mean?",
+        "Why are some wavelength ranges hatched?",
+    ),
+    "sensor_profiles": (
+        "Which sensors are supported?",
+        "How do I create a custom sensor profile?",
+        "Can I import band centres and FWHM from a CSV?",
+        "Is PlanetScope or MicaSense supported?",
+    ),
+    "dependencies": (
+        "Which Python packages does the plugin need?",
+        "How do I install scipy or matplotlib for the plugin?",
+        "Does the installer change QGIS's own Python?",
+    ),
+    "troubleshooting": (
+        "Why are there no library matches?",
+        "What does outside this raster mean?",
+        "Why is my pixel no-data?",
+        "Why do my reflectance values look 100 times too high?",
+    ),
+    "interface": (
+        "How do I make the panel larger?",
+        "How do I float the dock as a separate window?",
+        "Does the plugin support a dark theme?",
+        "What keyboard shortcuts are there?",
+    ),
+    "help_assistant": (
+        "How does the help assistant find answers?",
+        "How do I set up online answers from Claude with an API key?",
+        "What is sent to Claude in online mode?",
+        "Does the help work offline?",
+    ),
+}

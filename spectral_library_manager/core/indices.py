@@ -14,7 +14,8 @@ References
 ----------
 - NDVI: Rouse et al. (1974), NASA SP-351.
 - NDWI: McFeeters (1996), Int. J. Remote Sens. 17(7).
-- NDMI: Gao (1996), Remote Sens. Environ. 58; Wilson & Sader (2002).
+- NDMI: Hardisky et al. (1983), NIR vs 1.6 um SWIR; Wilson & Sader (2002),
+  Remote Sens. Environ. 80. (Gao's 1996 NDWI uses 1240 nm instead.)
 - NBR: Key & Benson (2006), USDA RMRS-GTR-164.
 - BSI: Rikimaru et al. (2002), bare soil index.
 - NDSI: Hall et al. (1995), Remote Sens. Environ. 54.
