@@ -316,8 +316,10 @@ class SpectralLibraryStore:
             clauses.append("(sample_code LIKE ? OR notes LIKE ?)")
             like = f"%{search}%"
             params.extend([like, like])
+        # Only the fixed clause strings above are joined in; every value is a bound parameter.
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        rows = self._conn.execute(f"SELECT * FROM samples {where} ORDER BY sample_code", params).fetchall()
+        sql = f"SELECT * FROM samples {where} ORDER BY sample_code"  # nosec B608
+        rows = self._conn.execute(sql, params).fetchall()
         return [self._row_to_sample(r) for r in rows]
 
     def samples_for_feature(self, layer_id: str, feature_fid: int) -> list[Sample]:
@@ -426,20 +428,19 @@ class SpectralLibraryStore:
         if not ids:
             return 0
         with self._conn:
+            # The formatted part is only a run of "?" placeholders; the ids are bound parameters.
             placeholders = ",".join("?" * len(ids))
-            sample_ids = [
-                r[0] for r in self._conn.execute(
-                    f"SELECT DISTINCT sample_id FROM spectra WHERE id IN ({placeholders})", ids
-                )
-            ]
-            self._conn.execute(f"DELETE FROM spectra WHERE id IN ({placeholders})", ids)
+            select_sql = f"SELECT DISTINCT sample_id FROM spectra WHERE id IN ({placeholders})"  # nosec B608
+            sample_ids = [r[0] for r in self._conn.execute(select_sql, ids)]
+            delete_sql = f"DELETE FROM spectra WHERE id IN ({placeholders})"  # nosec B608
+            self._conn.execute(delete_sql, ids)
             if drop_empty_samples and sample_ids:
                 sp = ",".join("?" * len(sample_ids))
-                self._conn.execute(
-                    f"DELETE FROM samples WHERE id IN ({sp}) "
-                    "AND NOT EXISTS (SELECT 1 FROM spectra WHERE spectra.sample_id = samples.id)",
-                    sample_ids,
+                orphan_sql = (
+                    f"DELETE FROM samples WHERE id IN ({sp}) "  # nosec B608
+                    "AND NOT EXISTS (SELECT 1 FROM spectra WHERE spectra.sample_id = samples.id)"
                 )
+                self._conn.execute(orphan_sql, sample_ids)
         return len(ids)
 
     def add_spectra(self, spectra: list[Spectrum]) -> int:

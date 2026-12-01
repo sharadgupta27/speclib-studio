@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.8.1
+
+Packaging and security hardening for the QGIS Plugin Repository.
+
+- `LICENSE` (GPL-3.0) is now shipped inside `spectral_library_manager/`,
+  which plugins.qgis.org requires of every upload.
+- The optional dependency installer verifies the standalone Python it
+  downloads: each archive's SHA-256 must match the digest pinned in
+  `python_manager.PYTHON_SHA256` (copied from the python-build-standalone
+  release's official `SHA256SUMS`), otherwise nothing is extracted or run.
+  An interpreter version without a pinned digest is refused.
+- ecosis.org requests are restricted to its HTTPS API; the user agent
+  names Speclib Studio and its repository.
+- SQL built from placeholders is annotated for security scanners (all
+  values were and remain bound parameters).
+- `metadata.txt` declares `supportsQt6=True`.
+- New `scripts/package_plugin.py` builds the upload zip reproducibly
+  (`dist/spectral_library_manager-<version>.zip`) and runs every check of
+  the plugins.qgis.org upload validator plus release-hygiene checks
+  (version/changelog agreement, Python 3.9 syntax, icons, no binaries,
+  secrets or local paths).
+
 ## 1.8.0
 
 ### New name: Speclib Studio

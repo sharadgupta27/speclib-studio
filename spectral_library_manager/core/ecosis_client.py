@@ -22,7 +22,7 @@ from .importers import ImportDefaults
 from .models import ImportResult, Sample, Spectrum
 
 API_BASE = "https://ecosis.org/api"
-USER_AGENT = "spectral-library-manager-qgis-plugin/1.4 (+https://github.com/)"
+USER_AGENT = "speclib-studio-qgis-plugin (+https://github.com/sharadgupta27/speclib-studio)"
 # The live API silently caps every page at 100 items, whatever ``stop`` asks for.
 MAX_PAGE_SIZE = 100
 
@@ -32,9 +32,12 @@ class EcosisError(Exception):
 
 
 def _get_json(url: str, timeout: float = 30.0) -> dict:
+    # Only the fixed HTTPS API is ever contacted: no file:// or other schemes.
+    if not url.startswith(API_BASE + "/"):
+        raise EcosisError(f"refusing to fetch a URL outside {API_BASE}: {url}")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310 - https API_BASE only
             raw = response.read().decode("utf-8")
     except urllib.error.URLError as exc:
         raise EcosisError(f"could not reach ecosis.org: {exc}") from exc

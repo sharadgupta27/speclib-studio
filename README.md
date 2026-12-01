@@ -3,9 +3,9 @@
 **Spectral library and field spectroscopy manager for QGIS**
 
 [![QGIS 3.28 – 4.x](https://img.shields.io/badge/QGIS-3.28%20%E2%80%93%204.x-589632?logo=qgis&logoColor=white)](https://qgis.org)
-[![Version 1.8.0](https://img.shields.io/badge/version-1.8.0-2b6cb0)](CHANGELOG.md)
+[![Version 1.8.1](https://img.shields.io/badge/version-1.8.1-2b6cb0)](CHANGELOG.md)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Tests: 382 passing](https://img.shields.io/badge/tests-382%20passing-2f855a)](#tested-on-real-data)
+[![Tests: 388 passing](https://img.shields.io/badge/tests-388%20passing-2f855a)](#tested-on-real-data)
 
 Speclib Studio is a native QGIS plugin (QGIS 3.28 to 4.x) for soil,
 vegetation and mineral spectroscopy. It keeps field and lab spectra in one GeoPackage store, reads
@@ -334,7 +334,7 @@ The plugin is exercised end to end inside QGIS 4.0.3 with real data:
   metadata convention (ENVI with bad bands and scale factors, NetCDF
   wavelength cubes, RGBA photos, scaled UInt16, JPEG2000, COG, ERDAS IMG).
 
-Automated tests: 382 unit and widget tests, run under both PyQt5 and PyQt6.
+Automated tests: 388 unit and widget tests, run under both PyQt5 and PyQt6.
 The window itself is checked headlessly in QGIS 4 with this data
 (`scripts/make_screenshots.py`): no docking, minimise and restore, keep on
 top, in-window messages, no scrolling at 1180×760 and on a 1280×680 laptop
@@ -345,7 +345,7 @@ screen.
 
 **From a release zip**
 
-1. Download `spectral_library_manager.zip` from the
+1. Download `spectral_library_manager-<version>.zip` from the
    [Releases page](https://github.com/sharadgupta27/speclib-studio/releases).
 2. In QGIS: **Plugins ▸ Manage and Install Plugins ▸ Install from ZIP**.
 3. Enable **Speclib Studio** and click its toolbar icon.
@@ -387,6 +387,13 @@ $env:SPECTRAL_MANAGER_QT_BINDING="PyQt5"; .\.venv\Scripts\pytest tests/  # repea
 
 See `docs/ARCHITECTURE.md` for how the code is organised and why, and
 `docs/MANUAL_TEST_CHECKLIST.md` for the checks to run by hand inside QGIS.
+
+To build the zip for the QGIS Plugin Repository and run every check its
+upload validator applies (plus version, syntax, icon and secret checks):
+
+```powershell
+python scripts/package_plugin.py      # writes dist/spectral_library_manager-<version>.zip
+```
 
 The README screenshots are taken from the real plugin running headlessly in
 QGIS 4, at 2× resolution with the Segoe UI font, and the same run checks the
