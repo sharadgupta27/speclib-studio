@@ -87,7 +87,11 @@ def eng():
     ("how to save a pixel as endmember", "save_pixel"),
     ("import usgs library", "import_external"),
     ("the dock does not open", "dependencies"),
+    ("the window does not open", "dependencies"),
     ("how do I make the window bigger", "interface"),
+    ("keep the window on top of the map", "interface"),
+    ("window too big for my laptop screen", "interface"),
+    ("how do I undock it", "interface"),
     ("3x3 average", "window_averaging"),
 ])
 def test_questions_route_to_the_right_topic(eng, question, topic):

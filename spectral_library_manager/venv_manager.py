@@ -32,7 +32,7 @@ from .python_manager import (
     standalone_python_exists,
 )
 
-LOG_TAG = "Spectral Manager"
+LOG_TAG = "Speclib Studio"
 VENV_DIR = os.path.join(CACHE_DIR, "venv")
 
 ProgressCallback = Callable[[int, str], None]

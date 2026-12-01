@@ -1,4 +1,4 @@
-"""The Spectral Manager help assistant: a free, resizable window built
+"""The Speclib Studio help assistant: a free, resizable window built
 around a searchable *question database*.
 
 Type a question or a few keywords: the questions of the database are ranked
@@ -105,7 +105,7 @@ class _OnlineTask(QgsTask):
     """Runs one Claude request off the UI thread."""
 
     def __init__(self, question: str, history, hints, api_key):
-        super().__init__("Spectral Manager help: asking Claude", QgsTask.Flag.CanCancel)
+        super().__init__("Speclib Studio help: asking Claude", QgsTask.Flag.CanCancel)
         self.question, self.history, self.hints, self.api_key = question, history, hints, api_key
         self.answer: help_llm.OnlineAnswer | None = None
         self.error: str | None = None
@@ -141,7 +141,7 @@ class OnlineSettingsDialog(QDialog):
         ok_sdk = help_llm.sdk_available()
         status = QLabel(
             ("✔ The 'anthropic' package is installed." if ok_sdk else
-             "✖ The optional 'anthropic' package is missing: Plugins > Spectral Manager > Spectral Manager Settings > Install Dependencies.")
+             "✖ The optional 'anthropic' package is missing: Plugins > Speclib Studio > Speclib Studio Settings > Install Dependencies.")
             + ("<br>✔ ANTHROPIC_API_KEY is set in the environment." if os.environ.get("ANTHROPIC_API_KEY") else "")
         )
         status.setObjectName("FieldHint")
@@ -228,7 +228,7 @@ class HelpAssistantWindow(QDialog):
         self.setWindowFlags(
             Qt.WindowType.Window | Qt.WindowType.WindowMinMaxButtonsHint | Qt.WindowType.WindowCloseButtonHint
         )
-        self.setWindowTitle("Spectral Manager: Help assistant")
+        self.setWindowTitle("Speclib Studio: Help assistant")
         self.setWindowIcon(theme.icon("info"))
         theme.apply_stylesheet(self)
         self.setSizeGripEnabled(True)
@@ -861,9 +861,23 @@ _WINDOW: HelpAssistantWindow | None = None
 
 
 def help_window(parent=None) -> HelpAssistantWindow:
+    """The single help window, owned by ``parent`` (the window that asked
+    for it), so it always opens above that window: also when the Spectral
+    Manager window is kept on top of QGIS."""
+
     global _WINDOW
+    owner = None
+    if _WINDOW is not None:
+        try:
+            owner = _WINDOW.parentWidget()
+        except RuntimeError:  # deleted together with its previous owner
+            _WINDOW = None
     if _WINDOW is None:
         _WINDOW = HelpAssistantWindow(parent)
+    elif parent is not None and owner is not parent:
+        geometry = _WINDOW.saveGeometry()
+        _WINDOW.setParent(parent, _WINDOW.windowFlags())  # hides it; show_help shows it again
+        _WINDOW.restoreGeometry(geometry)
     return _WINDOW
 
 

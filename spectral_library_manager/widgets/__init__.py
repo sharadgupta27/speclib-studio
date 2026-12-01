@@ -1,1 +1,1 @@
-"""Qt widgets that make up the Spectral Manager dock and its dialogs."""
+"""Qt widgets that make up the Speclib Studio dock and its dialogs."""

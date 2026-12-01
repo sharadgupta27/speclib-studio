@@ -1,4 +1,4 @@
-"""Spectral Library & Field Spectroscopy Manager: QGIS plugin entry point.
+"""Speclib Studio: QGIS plugin entry point.
 
 The ``classFactory`` import is deferred inside the function body (the
 standard QGIS plugin pattern) so that importing this package, or any of its

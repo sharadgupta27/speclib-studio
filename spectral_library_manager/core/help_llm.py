@@ -62,7 +62,7 @@ ANSWER_SCHEMA = {
 }
 
 SYSTEM_PROMPT = (
-    "You are the built-in help assistant of the QGIS plugin 'Spectral Library & Field Spectroscopy Manager'. "
+    "You are the built-in help assistant of the QGIS plugin 'Speclib Studio'. "
     "Users are remote-sensing scientists, agronomists and soil scientists. Answer any question they ask: "
     "about using the plugin, about spectroscopy and remote-sensing theory, or general questions. Ground answers "
     "about the plugin in the guide below and never invent buttons, menus or features that the guide does not "
@@ -152,8 +152,8 @@ def ask(
         import anthropic
     except Exception as exc:  # noqa: BLE001
         raise HelpLLMError(
-            "online answers need the optional 'anthropic' package: open Plugins > Spectral Manager > "
-            "Spectral Manager Settings and click Install Dependencies"
+            "online answers need the optional 'anthropic' package: open Plugins > Speclib Studio > "
+            "Speclib Studio Settings and click Install Dependencies"
         ) from exc
 
     if client is None:

@@ -44,9 +44,10 @@ _MODULES = [
     "spectral_library_manager.widgets.library_resample_dialog",
     "spectral_library_manager.widgets.settings_dialog",
     "spectral_library_manager.widgets.flow_layout",
+    "spectral_library_manager.widgets.screen_fit",
     "spectral_library_manager.widgets.raster_settings_dialog",
     "spectral_library_manager.widgets.save_pixel_dialog",
-    "spectral_library_manager.dockwidget",
+    "spectral_library_manager.main_window",
     "spectral_library_manager.plugin",
     "spectral_library_manager.python_manager",
     "spectral_library_manager.venv_manager",
@@ -317,16 +318,16 @@ def test_settings_dialog_constructs_and_shows_package_table(qapp):
 
 
 def test_dock_widget_constructs(qapp):
-    from spectral_library_manager.dockwidget import SpectralManagerDockWidget
+    from spectral_library_manager.main_window import SpectralManagerWindow
 
-    dock = SpectralManagerDockWidget(MagicMock())
+    dock = SpectralManagerWindow(MagicMock())
     assert dock.stacked.currentIndex() == 0  # empty-state page until a store is opened
 
 
 def _dock_with_store(tmp_path):
-    from spectral_library_manager.dockwidget import SpectralManagerDockWidget
+    from spectral_library_manager.main_window import SpectralManagerWindow
 
-    dock = SpectralManagerDockWidget(MagicMock())
+    dock = SpectralManagerWindow(MagicMock())
     dock._open_store(str(tmp_path / "store.gpkg"))
     return dock
 
@@ -393,16 +394,14 @@ def test_dock_change_store_resets_state(qapp, tmp_path):
 
 
 def test_dock_close_event_does_not_close_the_store(qapp, tmp_path):
-    # QDockWidget's own title-bar "x" fires the same closeEvent as any
-    # other close, but QGIS doesn't destroy the widget on that close -- it
-    # stays alive and plugin.py's _toggle_dock reuses it on the next open.
-    # closeEvent must therefore never tear down the store's sqlite
-    # connection (regression test for the "Cannot operate on a closed
-    # database" crash this previously caused).
+    # The window's title-bar "x" only hides it: plugin.py's _open_window
+    # reuses the same instance on the next open. closeEvent must therefore
+    # never tear down the store's sqlite connection (regression test for
+    # the "Cannot operate on a closed database" crash this previously caused).
     from spectral_library_manager.core.db import SpectralLibraryStore
-    from spectral_library_manager.dockwidget import SpectralManagerDockWidget
+    from spectral_library_manager.main_window import SpectralManagerWindow
 
-    dock = SpectralManagerDockWidget(MagicMock())
+    dock = SpectralManagerWindow(MagicMock())
     store = SpectralLibraryStore(str(tmp_path / "store.gpkg"))
     dock._store = store
 
@@ -421,4 +420,4 @@ def test_plugin_constructs_without_touching_iface():
     from spectral_library_manager.plugin import SpectralManagerPlugin
 
     plugin = SpectralManagerPlugin(MagicMock())
-    assert plugin.dock_widget is None
+    assert plugin.window is None

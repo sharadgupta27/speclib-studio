@@ -14,7 +14,7 @@ from ..core.importers import ImportDefaults, ImportResult, import_file
 from ..core.models import Sample, SensorProfile, Spectrum
 from ..core.similarity import RankedMatch, rank_library
 
-LOG_TAG = "Spectral Manager"
+LOG_TAG = "Speclib Studio"
 
 
 class ImportFilesTask(QgsTask):

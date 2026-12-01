@@ -1,5 +1,81 @@
 # Changelog
 
+## 1.8.0
+
+### New name: Speclib Studio
+
+- The plugin is now called **Speclib Studio** (formerly *Spectral Library &
+  Field Spectroscopy Manager*, shown as "Spectral Manager" in menus). The
+  window, menus, dialogs, help assistant, log tag and map layer group use
+  the new name. The package folder (`spectral_library_manager`), settings
+  keys and store format are unchanged, so existing installs update in place
+  and keep their settings.
+- Source code, issues and releases now live at
+  <https://github.com/sharadgupta27/speclib-studio>; `metadata.txt` links
+  to them.
+- `scripts/dev_install.ps1` finds QGIS 4 profiles as well as QGIS 3 ones.
+
+### Its own window instead of a dock
+
+- Speclib Studio now opens in a standalone window
+  (`main_window.SpectralManagerWindow`, a `QMainWindow`) instead of a
+  dock, so it no longer snaps into the QGIS main window. It has its own
+  taskbar button and can be resized, minimised, maximised and moved to
+  another monitor. The toolbar icon opens it, or brings it back when it is
+  minimised or behind QGIS. `dockwidget.py` was renamed to `main_window.py`.
+- The window remembers its size and position. On the next start they are
+  checked against the connected screens, so a window saved on a monitor
+  that is no longer there comes back on screen. **Help ▸ Reset window size
+  and position** fits it to the current screen.
+- **Keep on top of QGIS** (header button and Help menu) keeps the window
+  above the map while you pick pixels. Without it, each picked pixel still
+  brings the window forward, without taking the keyboard focus from the
+  map.
+- Messages such as "no raster under that point" now appear in a QGIS
+  message bar inside the window, or in the QGIS main window when Spectral
+  Manager is minimised.
+- The help window opens above whichever window asked for it, also when
+  Spectral Manager is kept on top.
+- Replaces **Help ▸ Pop out into a resizable window**.
+
+### Small screens: nothing cut off
+
+- The content sits in a scroll area. Below the layout's minimum size,
+  scroll bars appear instead of widgets being squeezed or clipped, which
+  the dock could not do.
+- The minimum sizes were reduced, measured in QGIS 4 with a picked EnMAP
+  pixel:
+  - wide layout: from 683 to 571 px of height, so it fits a 1280×680
+    screen (1920×1080 at 150 %) without scrolling;
+  - stacked layout: from 604 to 419 px of width (464 px with a long
+    Sentinel-2 product title), and from 953 to 841 px of height. Below 760 px the toolbar switches to icons only (with
+    tooltips); before, it only did so below 520 px, a width the window
+    could never reach.
+- The pixel details and index chips scroll in their own area, which uses
+  at most 35 % of the panel, so the plot and the match list keep their
+  space. On a short plot, the legend leaves the ranked matches to the
+  match list, which shows them with the same colours.
+- A long store file name, the welcome heading and the welcome buttons no
+  longer hold a narrow window wide. The display-mode and match-metric
+  lists are sized to their longest label.
+- Every dialog is moved and shrunk onto the visible screen when it opens
+  (`widgets/screen_fit.py`), so its title bar and buttons are never off
+  screen. The help window no longer opens at 1180×780 on a 768-pixel-high
+  screen.
+
+### Documentation
+
+- The README screenshots were retaken from the real plugin in QGIS 4 at
+  2× resolution with the Segoe UI font. The old ones were rendered at 1×
+  with a fallback bitmap font. They are framed and narrower (1180 px of
+  window width), so they stay legible in the README column.
+- `scripts/make_screenshots.py` regenerates them on the real data and
+  checks 19 window behaviours (no docking, minimise and restore, keep on
+  top, in-window messages, no scrolling at 1180×760 and 1280×680, scrolling
+  instead of clipping below that, dialogs on screen, real-data matches).
+- New help questions about the window, ARCHITECTURE and manual-test
+  sections for it, and 21 new tests (382 in all).
+
 ## 1.7.0
 
 ### Help assistant redesigned around a question database

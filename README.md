@@ -1,7 +1,14 @@
-# Spectral Library & Field Spectroscopy Manager
+# Speclib Studio
 
-A native QGIS plugin (QGIS 3.28 to 4.x) for soil, vegetation and mineral
-spectroscopy. It keeps field and lab spectra in one GeoPackage store, reads
+**Spectral library and field spectroscopy manager for QGIS**
+
+[![QGIS 3.28 – 4.x](https://img.shields.io/badge/QGIS-3.28%20%E2%80%93%204.x-589632?logo=qgis&logoColor=white)](https://qgis.org)
+[![Version 1.8.0](https://img.shields.io/badge/version-1.8.0-2b6cb0)](CHANGELOG.md)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![Tests: 382 passing](https://img.shields.io/badge/tests-382%20passing-2f855a)](#tested-on-real-data)
+
+Speclib Studio is a native QGIS plugin (QGIS 3.28 to 4.x) for soil,
+vegetation and mineral spectroscopy. It keeps field and lab spectra in one GeoPackage store, reads
 pixel spectra from any image QGIS can open, ranks them against your
 libraries, and exports ML-ready datasets. A built-in help assistant answers
 questions in plain language, with theory and process flowcharts.
@@ -16,6 +23,7 @@ convolved to EnMAP's own bands and ranked by spectral angle.*
 
 ## Contents
 
+- [What's new in 1.8](#whats-new-in-18)
 - [Highlights](#highlights)
 - [A tour of the plugin](#a-tour-of-the-plugin)
 - [Help assistant](#help-assistant)
@@ -25,6 +33,21 @@ convolved to EnMAP's own bands and ranked by spectral angle.*
 - [Tested on real data](#tested-on-real-data)
 - [Installing](#installing)
 - [Development](#development)
+- [Contributing and support](#contributing-and-support)
+
+## What's new in 1.8
+
+- **New name**: the plugin is now called *Speclib Studio* (formerly
+  *Spectral Library & Field Spectroscopy Manager*). Stores, settings and
+  projects from earlier versions keep working unchanged.
+- **Its own window instead of a dock**: resize, minimise, maximise, move to
+  a second monitor, or keep it on top of QGIS while you pick pixels.
+- **Fits small screens**: no scrolling on a 1280×680 laptop screen, and
+  scroll bars instead of clipped options below that.
+- **Sharper screenshots and dialogs**: every dialog opens on screen, and the
+  pictures in this README are taken at 2× resolution.
+
+See [CHANGELOG.md](CHANGELOG.md) for every release since 1.3.
 
 ## Highlights
 
@@ -45,13 +68,15 @@ convolved to EnMAP's own bands and ranked by spectral angle.*
   cross-library resampling and spectral indices.
 - **From image to training data**: save pixels with their location, pin and
   compare them, and export balanced CSV/Parquet tables.
-- **Help assistant**: type a question or keywords and the best of 244
+- **Help assistant**: type a question or keywords and the best of 247
   answered questions opens as you type. Process answers include the theory,
   the steps and a flowchart of the process chain. It works offline, and can
   optionally use Claude online.
-- **Comfortable to use**: the dock adapts to its width, can pop out into a
-  resizable window, follows QGIS's light or dark theme, and every dialog has
-  a Help button (F1).
+- **Its own window**: Speclib Studio opens beside QGIS, not docked inside
+  it. Move it to a second monitor, resize, minimise or maximise it, or keep
+  it on top of the map while you pick pixels. It fits small laptop screens
+  (scrolling instead of hiding options), follows QGIS's light or dark theme,
+  and every dialog has a Help button (F1).
 
 ## A tour of the plugin
 
@@ -108,22 +133,40 @@ set the reflectance scaling: automatic, a preset (Sentinel-2, Landsat C2,
 percent, 8-bit), or a manual factor and offset. Settings are saved in the
 QGIS project.
 
-### 5. Works in a narrow side panel and in dark mode
+### 5. A window of its own, on any screen size
 
-| Narrow side dock | Dark theme |
+| Narrow window beside the map | Dark theme |
 | --- | --- |
-| ![Narrow dock](docs/screenshots/04_narrow_dock.png) | ![Dark theme](docs/screenshots/10_dark_theme.png) |
+| ![Narrow window](docs/screenshots/04_narrow_window.png) | ![Dark theme](docs/screenshots/10_dark_theme.png) |
 
-The dock switches between three columns, two columns and a stacked layout
-as you resize it. **Help ▸ Pop out into a resizable window** turns it into a
-free window you can place and size anywhere.
+Speclib Studio opens in its own window, separate from the QGIS main
+window, with its own taskbar button:
+
+- **Resize, minimise or maximise** it like any application window. Its size
+  and position are remembered, and are checked against the screens you have
+  the next time it opens (a window saved on a monitor you have since
+  unplugged comes back on screen).
+- **The layout follows the width**: three columns when wide, two columns,
+  or everything stacked with an icon-only toolbar, narrow enough to sit
+  beside the QGIS map.
+- **Small screens**: the window fits a 1280×680 laptop screen (1920×1080 at
+  150 % scaling) without scrolling. On anything smaller, scroll bars appear
+  instead of options being squeezed or cut off, and the pixel details
+  scroll in their own area so the plot keeps its space.
+- **Keep on top of QGIS** (header button, or the Help menu) keeps the window
+  above the map while you click pixels. Without it, each picked pixel still
+  brings the window forward, without taking the keyboard focus from the map.
+- Messages (for example "no raster under that point") appear inside the
+  window, where you are looking.
+- **Help ▸ Reset window size and position** fits the window to the current
+  screen. The toolbar icon brings it back when it is minimised or hidden.
 
 ## Help assistant
 
 ![Help assistant answering a processing question](docs/screenshots/07_help_assistant.png)
 
-Press **F1** (or **Help ▸ Ask the help assistant**, or **Plugins ▸ Spectral
-Manager ▸ Spectral Manager Help Assistant**), then type a question in your
+Press **F1** (or **Help ▸ Ask the help assistant**, or **Plugins ▸ Speclib
+Studio ▸ Speclib Studio Help Assistant**), then type a question in your
 own words or just a few keywords:
 
 - "How do I run continuum removal?"
@@ -131,7 +174,7 @@ own words or just a few keywords:
 - "sentinel offset"
 - "My Landsat bands are seperate files" (typos are fine)
 
-The assistant searches a **database of 244 answered questions**. The list on
+The assistant searches a **database of 247 answered questions**. The list on
 the left is re-ranked as you type, with a relevance bar for each question,
 and the answer to the best match opens on the right. You see one answer at a
 time, not a growing chat. Click any other question in the list to read its
@@ -291,14 +334,33 @@ The plugin is exercised end to end inside QGIS 4.0.3 with real data:
   metadata convention (ENVI with bad bands and scale factors, NetCDF
   wavelength cubes, RGBA photos, scaled UInt16, JPEG2000, COG, ERDAS IMG).
 
-Automated tests: 361 unit and widget tests, run under both PyQt5 and PyQt6.
+Automated tests: 382 unit and widget tests, run under both PyQt5 and PyQt6.
+The window itself is checked headlessly in QGIS 4 with this data
+(`scripts/make_screenshots.py`): no docking, minimise and restore, keep on
+top, in-window messages, no scrolling at 1180×760 and on a 1280×680 laptop
+screen, scrolling instead of clipping below that, and dialogs that open on
+screen.
 
 ## Installing
 
-1. Copy (or symlink, see `scripts/dev_install.ps1`) `spectral_library_manager/`
-   into your QGIS profile's `python/plugins/` folder, or install the zip from
-   Plugins ▸ Manage and Install Plugins ▸ Install from ZIP.
-2. Enable it in the Plugin Manager and click the toolbar icon.
+**From a release zip**
+
+1. Download `spectral_library_manager.zip` from the
+   [Releases page](https://github.com/sharadgupta27/speclib-studio/releases).
+2. In QGIS: **Plugins ▸ Manage and Install Plugins ▸ Install from ZIP**.
+3. Enable **Speclib Studio** and click its toolbar icon.
+
+**From source**
+
+```powershell
+git clone https://github.com/sharadgupta27/speclib-studio.git
+cd speclib-studio
+.\scripts\dev_install.ps1      # links spectral_library_manager/ into your QGIS 4 (or 3) profile
+```
+
+Or copy `spectral_library_manager/` into your QGIS profile's
+`python/plugins/` folder by hand. The folder keeps its original name so
+that updates replace earlier versions in place.
 
 The plugin needs `scipy` and `matplotlib`. The following are optional:
 
@@ -306,7 +368,7 @@ The plugin needs `scipy` and `matplotlib`. The following are optional:
 - `spectral` for the JHU/ASTER/ECOSTRESS/USGS importers;
 - `anthropic` for online help answers.
 
-If any are missing, **Plugins ▸ Spectral Manager ▸ Spectral Manager
+If any are missing, **Plugins ▸ Speclib Studio ▸ Speclib Studio
 Settings** shows their status. Its **Install Dependencies** button installs
 them into an isolated environment (`~/.qgis_spectral_manager/`), leaving
 QGIS's own Python untouched.
@@ -314,6 +376,8 @@ QGIS's own Python untouched.
 ## Development
 
 ```powershell
+git clone https://github.com/sharadgupta27/speclib-studio.git
+cd speclib-studio
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements-dev.txt
 .\.venv\Scripts\pytest tests/                                        # core logic, help engine, widgets
@@ -323,6 +387,28 @@ $env:SPECTRAL_MANAGER_QT_BINDING="PyQt5"; .\.venv\Scripts\pytest tests/  # repea
 
 See `docs/ARCHITECTURE.md` for how the code is organised and why, and
 `docs/MANUAL_TEST_CHECKLIST.md` for the checks to run by hand inside QGIS.
+
+The README screenshots are taken from the real plugin running headlessly in
+QGIS 4, at 2× resolution with the Segoe UI font, and the same run checks the
+window's behaviour:
+
+```powershell
+& "C:\Program Files\QGIS 4.0.3\bin\python-qgis.bat" scripts\make_screenshots.py `
+    <plugin folder> <real data folder> docs\screenshots <temp folder>
+```
+
+The real data folder holds `ossl_soil_vnir.csv` (OSSL VisNIR), `enmap/`
+(EnMAP-Box example data: `enmap_potsdam.tif`, `landcover_potsdam_point.gpkg`),
+`s2/s2_stack_12band.tif` and the per-band Sentinel-2 L2A COGs in
+`S2A_10SGF_20240729_0_L2A/`.
+
+## Contributing and support
+
+Bug reports and feature requests are welcome on the
+[issue tracker](https://github.com/sharadgupta27/speclib-studio/issues).
+Please include your QGIS version, the image format or library file
+involved, and, for display problems, a screenshot. Pull requests should
+pass the test suite under both Qt bindings.
 
 ## License
 

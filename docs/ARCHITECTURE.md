@@ -41,7 +41,7 @@ spectral_library_manager/
     map_tool.py          PixelPickMapTool: click-to-extract map tool
     tasks.py             QgsTask wrappers (import, ranking, ecosis search, external-archive import)
 
-  widgets/      Qt widgets composing the dock and its dialogs.
+  widgets/      Qt widgets composing the main window and its dialogs.
     theme.py                    shared visual identity: icon(name), apply_stylesheet(widget): see below
     library_picker.py           "target library" dropdown + New… button shared by the import dialogs
     smooth_dialog.py            Savitzky-Golay parameters in one validated dialog
@@ -53,14 +53,17 @@ spectral_library_manager/
     raster_settings_dialog.py   per-layer band wavelengths / bands used / scaling
     save_pixel_dialog.py        save a picked pixel (and pins) as located library samples
     flow_layout.py              wrapping layout for chip rows
+    screen_fit.py               keeps windows and dialogs inside the visible screen (fit_rect is pure and unit-tested)
     flowchart.py                QPainter flowchart renderer for process chains (help answers, Save flowchart)
     help_assistant.py           resizable help window: live-ranked question list, one answer, flowchart panel;
                                 online settings; install_context_help() for dialogs
-  dockwidget.py     The dock: store header, one grouped toolbar, hint line, and a responsive
-                    work area (3 columns wide / 2 medium / stacked narrow).
+  main_window.py    The standalone main window (a QMainWindow, never a dock): store header,
+                    one grouped toolbar, hint line, and a responsive work area (3 columns
+                    wide / 2 medium / stacked narrow) inside a scroll area. See below.
                     Owns the single SpectralLibraryStore, the per-layer raster analysis cache,
                     the library-pairs and sensor-convolution caches, pins and canvas markers.
-  plugin.py         QGIS plugin entry point (initGui/unload); gates the dock on venv_manager.
+  plugin.py         QGIS plugin entry point (initGui/unload); gates the window on venv_manager,
+                    opens/raises it, closes it on unload and when QGIS quits.
   python_manager.py Downloads a standalone Python interpreter (astral-sh/python-build-standalone).
   venv_manager.py   Builds an isolated venv from it and installs missing packages into it.
   resources/
@@ -69,15 +72,57 @@ spectral_library_manager/
     icons/          hand-authored line-icon SVG set used via widgets/theme.icon(name)
 ```
 
+## The main window: standalone, not a dock (1.8)
+
+Up to 1.7 the interface was a `QDockWidget`: it snapped into the QGIS
+main window, and on a small screen its fixed-height content was squeezed
+and clipped (a dock cannot scroll). `main_window.SpectralManagerWindow` is
+now a `QMainWindow` with these deliberate choices:
+
+- **No parent.** A parented top-level window on Windows is "owned" by
+  QGIS: no taskbar button, and minimising leaves a stub above the
+  desktop. Without a parent it behaves like any application window, so
+  `plugin.py` holds the only reference, reuses it on the next click
+  (`bring_to_front()` also restores a minimised window), and closes it on
+  `unload()` and on `QCoreApplication.aboutToQuit`.
+- **Everything scrolls, but only below the true minimum.** The content
+  sits in a resizable `QScrollArea`. Such an area gives content that
+  reports height-for-width (any word-wrapped label) its *preferred*
+  height, which made the whole window scroll even when it was large
+  enough; `_ContentLayout` hides height-for-width at the top level so the
+  minimum size decides. Measured in QGIS 4 with real data, the wide
+  layout needs 571 px of height (fits 1280×680, i.e. 1920×1080 at 150 %)
+  and the stacked layout fits 419-464 px of width (depending on the
+  picked layer's title).
+- **The plot keeps its room.** The pixel card and index chips share
+  `plot_panel._FitScrollArea`, which asks for its content's height at the
+  current width but may shrink to a few lines and is capped at 35 % of the
+  panel; on a short plot the ranked-match legend entries are left to the
+  match list (`SpectralCanvas.COMPACT_LEGEND_HEIGHT_IN`).
+- **Keep on top / results visible.** A separate window can end up behind
+  QGIS while the user clicks the map. "Keep on top of QGIS" sets
+  `WindowStaysOnTopHint` (re-showing the window, since changing flags
+  hides it); otherwise each picked pixel `raise_()`s the window without
+  activating it, so keyboard focus stays on the map canvas.
+- **Messages where the user looks.** A real `QgsMessageBar` is embedded at
+  the top; `_notify()` falls back to the QGIS bar when the window is hidden
+  or minimised (and in the stub test environment, where `qgis.gui` is fake).
+- **Screens change.** Geometry is saved in `QgsSettings` and checked on
+  restore with `widgets/screen_fit.py` (pure `fit_rect()` plus Qt glue);
+  every dialog gets the same check on first show through
+  `theme.apply_stylesheet()`. The help window is re-parented to whichever
+  window opens it, so it stays above Speclib Studio when that is kept on
+  top.
+
 ## Visual identity: one stylesheet/icon set, applied everywhere
 
 Qt stylesheets don't cascade across top-level window boundaries: each
-dialog is its own top-level `QDialog`, not a child of the dock's widget
-tree, so `dockwidget.py` loading `style.qss` for itself alone left every
+dialog is its own top-level `QDialog`, not a child of the main panel's widget
+tree, so the main panel loading `style.qss` for itself alone left every
 dialog (Import, Export, Sensor Editor, External Libraries, Resample,
 Settings) completely unstyled. `widgets/theme.py` centralizes this:
 `apply_stylesheet(self)` is called from every dialog's `__init__` (and the
-dock's), and `icon(name)` loads/caches an SVG from `resources/icons/` as a
+main window's), and `icon(name)` loads/caches an SVG from `resources/icons/` as a
 `QIcon`. Icons are monochrome slate (`#455a64`) for buttons on a plain
 background; a `-white` variant exists for each icon used on a
 `QPushButton#PrimaryButton` (solid teal fill), since a slate icon would
@@ -164,7 +209,7 @@ process from elsewhere by the time this plugin needs it
 (`venv_manager.resident_conflicts()` detects this), there is no in-process
 fix: prepending our venv's path only helps for whichever of these
 packages *nothing has imported yet* in this session. `plugin.py` catches
-any exception from the dock's import chain and reports exactly which
+any exception from the main window's import chain and reports exactly which
 module loaded from where (`describe_loaded_scientific_modules()`) rather
 than letting a raw traceback through; the only real fix is restarting
 QGIS, ideally opening this plugin (or its Settings dialog, right after an
@@ -228,7 +273,7 @@ misread of scientific reference data).
   hand-verified fixture files in the JHU/ASTER/ECOSTRESS and USGS SP07
   ASCII formats and is skipped automatically if the optional `spectral`
   package isn't installed.
-- `gis/`/`widgets/`/`dockwidget.py`/`plugin.py`/`python_manager.py`/
+- `gis/`/`widgets/`/`main_window.py`/`plugin.py`/`python_manager.py`/
   `venv_manager.py` are import- and
   construction-checked under a stub `qgis.core`/`qgis.gui` backed by a real
   Qt binding (`tests/qgis_stub.py`, `tests/test_plugin_imports.py`), run

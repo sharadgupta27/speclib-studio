@@ -53,7 +53,7 @@ class SpectralManagerSettingsDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Spectral Manager Settings")
+        self.setWindowTitle("Speclib Studio Settings")
         theme.apply_stylesheet(self)
         from .help_assistant import install_context_help
 
@@ -67,7 +67,7 @@ class SpectralManagerSettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
-        header = QLabel("Spectral Manager Settings")
+        header = QLabel("Speclib Studio Settings")
         font = QFont()
         font.setPointSize(13)
         font.setBold(True)

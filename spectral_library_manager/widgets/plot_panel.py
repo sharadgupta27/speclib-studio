@@ -30,6 +30,8 @@ from qgis.PyQt.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSplitter,
     QToolButton,
     QVBoxLayout,
@@ -76,6 +78,15 @@ def _swatch(color: str, size: int = 12) -> QIcon:
     return QIcon(pix)
 
 
+def _shrinkable(combo: QComboBox, chars: int) -> None:
+    """Sizes a combo box for ``chars`` characters (its longest label)
+    instead of its longest item plus padding, so it never holds a narrow
+    window wider than needed; the popup still shows full entries."""
+
+    combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(chars)
+
+
 def _tool_button(icon_name: str, tip: str, checkable: bool = False) -> QToolButton:
     b = QToolButton()
     b.setObjectName("PlotToolButton")
@@ -85,6 +96,46 @@ def _tool_button(icon_name: str, tip: str, checkable: bool = False) -> QToolButt
     b.setAutoRaise(True)
     b.setCheckable(checkable)
     return b
+
+
+class _FitScrollArea(QScrollArea):
+    """Vertical scroll area that asks for exactly its content's height (at
+    its current width, so wrapped text and chip rows are counted) but can
+    shrink to a few lines: with enough room it shows everything without a
+    scroll bar; on a short screen it scrolls on its own, so the plot below
+    keeps its space instead of the whole window scrolling."""
+
+    MIN_HEIGHT = 64
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self._last_width = -1
+
+    def _content_height(self) -> int:
+        content = self.widget()
+        if content is None:
+            return 0
+        width = self.viewport().width()
+        height = content.heightForWidth(width) if content.hasHeightForWidth() and width > 0 else -1
+        if height < 0:
+            height = content.sizeHint().height()
+        return height + 2 * self.frameWidth()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return QSize(super().sizeHint().width(), self._content_height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return QSize(0, min(self.MIN_HEIGHT, self._content_height()))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        if event.size().width() != self._last_width:  # text re-wraps: new height
+            self._last_width = event.size().width()
+            self.updateGeometry()
 
 
 class _Chip(QLabel):
@@ -133,6 +184,7 @@ class PlotPanel(QWidget):
         header_layout.addWidget(title)
         header_layout.addStretch(1)
         self.mode_combo = QComboBox()
+        _shrinkable(self.mode_combo, chars=18)  # "Normalized (÷ max)"
         self.mode_combo.setToolTip(_MODE_TIPS)
         for mode in DISPLAY_MODES:
             self.mode_combo.addItem(_MODE_LABELS[mode], mode)
@@ -217,14 +269,28 @@ class PlotPanel(QWidget):
         actions.addWidget(self.clear_pins_button)
         actions.addStretch(1)
         card.addLayout(actions)
-        layout.addWidget(self.pixel_card)
         self.pixel_card.setVisible(False)
 
         # -- index chips ----------------------------------------------------------
         self.chips_host = QWidget()
         self.chips = FlowLayout(self.chips_host, spacing=5)
-        layout.addWidget(self.chips_host)
         self.chips_host.setVisible(False)
+
+        # Pixel details and chips share one area that scrolls on its own when
+        # the window is short, so the plot and the match list keep their room.
+        info = QWidget()
+        info.setObjectName("PixelInfo")
+        info_layout = QVBoxLayout(info)
+        info_layout.setContentsMargins(0, 0, 0, 0)
+        info_layout.setSpacing(6)
+        info_layout.addWidget(self.pixel_card)
+        info_layout.addWidget(self.chips_host)
+        self.info_area = _FitScrollArea()
+        self.info_area.setObjectName("PixelInfoScroll")
+        self.info_area.setWidget(info)
+        self.info_area.viewport().setAutoFillBackground(False)
+        layout.addWidget(self.info_area)
+        self.info_area.setVisible(False)
 
         # -- plot + matches ------------------------------------------------------
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -234,7 +300,9 @@ class PlotPanel(QWidget):
         plot_layout = QVBoxLayout(plot_container)
         plot_layout.setContentsMargins(2, 2, 2, 2)
         self.canvas = SpectralCanvas()
-        self.canvas.setMinimumHeight(180)
+        # Small enough for a 1280×680 laptop screen (1920×1080 at 150 %);
+        # the plot grows with the window, and the window scrolls below this.
+        self.canvas.setMinimumHeight(150)
         plot_layout.addWidget(self.canvas, stretch=1)
         self._nav = NavigationToolbar2QT(self.canvas, plot_container)
         self._nav.setVisible(False)  # its mechanics drive our own toolbar buttons
@@ -250,6 +318,7 @@ class PlotPanel(QWidget):
         match_row.addWidget(matches_label)
         match_row.addStretch(1)
         self.metric_combo = QComboBox()
+        _shrinkable(self.metric_combo, chars=20)  # "Spectral angle (SAM)"
         for metric in ALL_METRICS:
             self.metric_combo.addItem(METRIC_LABELS[metric][0], metric)
             self.metric_combo.setItemData(self.metric_combo.count() - 1, _METRIC_TIPS[metric], Qt.ItemDataRole.ToolTipRole)
@@ -263,6 +332,7 @@ class PlotPanel(QWidget):
         matches_layout.addWidget(self.all_libraries_check)
         self.matches_list = QListWidget()
         self.matches_list.setObjectName("MatchList")
+        self.matches_list.setMinimumHeight(52)  # two rows; drag the splitter or enlarge the window for more
         self.matches_list.setIconSize(QSize(12, 12))
         self.matches_list.setToolTip("Library spectra ranked against the picked pixel · double-click to find it in the table")
         self.matches_list.itemDoubleClicked.connect(self._on_match_double_clicked)
@@ -288,6 +358,16 @@ class PlotPanel(QWidget):
         self.close_pixel_button.clicked.connect(self.closePixelRequested.emit)
         self._update_pin_buttons()
 
+    # Share of the panel height the pixel details and index chips may use:
+    # the plot and the match list always keep the rest.
+    INFO_MAX_SHARE = 0.35
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        cap = max(_FitScrollArea.MIN_HEIGHT, int(event.size().height() * self.INFO_MAX_SHARE))
+        if self.info_area.maximumHeight() != cap:
+            self.info_area.setMaximumHeight(cap)
+
     # -- state ------------------------------------------------------------------
     def current_mode(self) -> str:
         return self.mode_combo.currentData()
@@ -309,7 +389,7 @@ class PlotPanel(QWidget):
             self.window_combo.blockSignals(False)
 
     def set_compact(self, compact: bool) -> None:
-        """Narrow dock: shorter match list, no hover hint, so the plot keeps its height."""
+        """Narrow window: shorter match list, no hover hint, so the plot keeps its height."""
 
         self.matches_list.setMaximumHeight(110 if compact else 16777215)
         self.hover_hint.setVisible(not compact)
@@ -317,6 +397,15 @@ class PlotPanel(QWidget):
 
     def show_match_controls(self, visible: bool) -> None:
         self.matches_container.setVisible(visible)
+
+    def _sync_info_area(self) -> None:
+        """Shows the pixel-info area only when it has something to show, and
+        re-measures it (its content height changed)."""
+
+        has_content = not self.pixel_card.isHidden() or not self.chips_host.isHidden()
+        self.info_area.setVisible(has_content)
+        self.info_area.widget().adjustSize()
+        self.info_area.updateGeometry()
 
     def in_pixel_mode(self) -> bool:
         return self._last_pixel is not None
@@ -332,6 +421,8 @@ class PlotPanel(QWidget):
         n = len(self._pins)
         self.clear_pins_button.setVisible(n > 0)
         self.clear_pins_button.setText(f"Clear pins ({n})" if n else "Clear pins")
+        if hasattr(self, "info_area"):
+            self._sync_info_area()
 
     # -- plotting ---------------------------------------------------------------
     def show_pairs(self, pairs) -> None:
@@ -456,6 +547,7 @@ class PlotPanel(QWidget):
         self.chips.clear()
         if w is None:
             self.chips_host.setVisible(False)
+            self._sync_info_area()
             return
         found = spectral_indices.compute_indices(w, v)
         relative = reading is not None and reading.source.scaling.value_kind == "relative"
@@ -473,6 +565,7 @@ class PlotPanel(QWidget):
             ))
         self.chips_host.setVisible(self.chips.count() > 0)
         self.chips_host.updateGeometry()
+        self._sync_info_area()
 
     # -- toolbar actions ------------------------------------------------------------
     def _on_zoom_toggled(self, checked: bool) -> None:

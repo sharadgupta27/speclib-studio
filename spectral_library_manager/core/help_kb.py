@@ -53,10 +53,10 @@ TOPICS: tuple[Topic, ...] = (
         id="getting_started",
         title="Getting started",
         category="Getting started",
-        keywords=("start", "begin", "first", "overview", "tutorial", "introduction", "workflow", "what can", "features"),
+        keywords=("start", "begin", "first", "overview", "tutorial", "introduction", "workflow", "what can", "features", "speclib studio", "spectral manager"),
         questions=("how do I start", "what does this plugin do", "give me an overview"),
         summary=(
-            "Spectral Manager keeps field and lab spectra in one GeoPackage store, reads pixel spectra from any "
+            "Speclib Studio keeps field and lab spectra in one GeoPackage store, reads pixel spectra from any "
             "image QGIS opens, compares them with your libraries, and exports ML-ready tables."
         ),
         theory=(
@@ -69,7 +69,7 @@ TOPICS: tuple[Topic, ...] = (
             "<b>spectra</b> (one or more measurements of a sample).</p>"
         ),
         steps=(
-            "Click the Spectral Manager toolbar icon to open the dock.",
+            "Click the Speclib Studio toolbar icon to open its window (it opens beside QGIS, not docked inside it).",
             "Create a new store (or open one) on the welcome page.",
             "Import spectra: Import > Spectra files, External libraries, or Example soil & vegetation spectra.",
             "Click spectra in the table to plot them; right-click for processing.",
@@ -77,7 +77,7 @@ TOPICS: tuple[Topic, ...] = (
             "Save useful pixels to a library, then Export an ML-ready table.",
         ),
         flow=(
-            ("start", "Open the Spectral Manager dock"),
+            ("start", "Open the Speclib Studio window"),
             ("ui", "Create or open a store (.gpkg)"),
             ("input", "Import spectra (files, external libraries, examples)"),
             ("process", "Explore: plot, process, compare"),
@@ -114,7 +114,7 @@ TOPICS: tuple[Topic, ...] = (
             ("decision", "Do you already have a store?", "no: Create new store"),
             ("ui", "Open existing store / Reopen last"),
             ("process", "Plugin validates and opens the GeoPackage"),
-            ("output", "Libraries, samples and spectra shown in the dock"),
+            ("output", "Libraries, samples and spectra shown in the window"),
         ),
         tips=("Keep one store per project and back it up like any data file.",),
         related=("getting_started", "libraries"),
@@ -890,7 +890,7 @@ TOPICS: tuple[Topic, ...] = (
         questions=("show my samples on the map",),
         summary="Map > Show sample locations adds a point layer of the library's located samples, coloured by sample type.",
         steps=("Select the library.", "Map > Show sample locations on the map."),
-        flow=(("input", "Samples with lon/lat"), ("process", "Build GeoJSON point layer"), ("output", "Categorised layer in the 'Spectral Manager' group")),
+        flow=(("input", "Samples with lon/lat"), ("process", "Build GeoJSON point layer"), ("output", "Categorised layer in the 'Speclib Studio' group")),
         related=("link_features", "save_pixel"),
     ),
     Topic(
@@ -973,10 +973,10 @@ TOPICS: tuple[Topic, ...] = (
         id="dependencies",
         title="Dependencies and the Settings dialog",
         category="Settings and troubleshooting",
-        keywords=("install", "dependencies", "dock does not open", "does not open", "won't open", "cannot load", "scipy", "matplotlib", "pyarrow", "spectral", "anthropic", "package", "pip", "venv", "settings", "missing package"),
-        questions=("install missing packages", "the dock does not open"),
+        keywords=("install", "dependencies", "dock does not open", "window does not open", "does not open", "won't open", "cannot load", "scipy", "matplotlib", "pyarrow", "spectral", "anthropic", "package", "pip", "venv", "settings", "missing package"),
+        questions=("install missing packages", "the window does not open"),
         summary=(
-            "Plugins > Spectral Manager > Spectral Manager Settings shows package status and installs missing "
+            "Plugins > Speclib Studio > Speclib Studio Settings shows package status and installs missing "
             "packages into an isolated environment, never into QGIS's own Python."
         ),
         steps=("Open the Settings dialog.", "Click Install Dependencies.", "Restart QGIS when advised."),
@@ -1014,18 +1014,23 @@ TOPICS: tuple[Topic, ...] = (
         id="interface",
         title="Interface, layout and keyboard shortcuts",
         category="Settings and troubleshooting",
-        keywords=("interface", "layout", "dock", "resize", "narrow", "wide", "dark theme", "shortcut", "keyboard", "f1", "delete key", "float", "window", "undock"),
-        questions=("keyboard shortcuts", "make the window bigger", "undock the panel"),
+        keywords=("interface", "layout", "dock", "undock", "resize", "narrow", "wide", "small screen", "laptop", "scroll", "minimize", "minimise", "maximize", "on top", "behind", "hidden", "dark theme", "shortcut", "keyboard", "f1", "delete key", "float", "window"),
+        questions=("keyboard shortcuts", "make the window bigger", "keep the window on top of QGIS", "the window is too big for my screen"),
         summary=(
-            "The dock adapts to its width (three columns, two columns, or stacked). Float it with the Pop out "
-            "button to get a free, resizable window. F1 opens the help assistant."
+            "Speclib Studio opens in its own window, separate from the QGIS main window: move it to another "
+            "monitor, resize, minimise or maximise it like any application window. The layout adapts to the "
+            "window width (three columns, two columns, or stacked), and on a small screen the window scrolls "
+            "instead of hiding options. F1 opens the help assistant."
         ),
         steps=(
-            "Drag the dock edge to resize; the layout switches automatically.",
-            "Help > Pop out into a window to float the dock (resize it freely); double-click its title to dock it again.",
+            "Drag a window edge or corner to resize; the layout switches automatically with the width.",
+            "On a small screen, scroll bars appear so every option stays reachable; enlarge or maximise the window to remove them.",
+            "Click Keep on top of QGIS (header, or Help menu) to keep the window above the map while you pick pixels; click it again to release.",
+            "Help > Reset window size and position fits the window to the current screen if it ever opens off screen or too large.",
+            "The window remembers its size and position; the toolbar icon brings it back when it is minimised or hidden behind QGIS.",
             "Shortcuts: F1 help, Delete deletes selected spectra, Ctrl+A selects visible rows.",
         ),
-        flow=(("ui", "Dock width"), ("decision", "≥ 1050 px?", "640-1050: two columns; < 640: stacked"), ("output", "Three-column layout")),
+        flow=(("ui", "Window width"), ("decision", "≥ 1050 px?", "640-1050: two columns; < 640: stacked, icon-only toolbar"), ("output", "Three-column layout")),
         related=("help_assistant",),
     ),
     Topic(
@@ -1065,7 +1070,7 @@ TOPICS_BY_ID: dict[str, Topic] = {t.id: t for t in TOPICS}
 # assistant searches and lists, best match first.
 QUESTION_BANK: dict[str, tuple[str, ...]] = {
     "getting_started": (
-        "What can Spectral Manager do?",
+        "What can Speclib Studio do?",
         "What is a spectral library?",
         "What is the typical workflow?",
         "Where do I start after installing the plugin?",
@@ -1273,8 +1278,10 @@ QUESTION_BANK: dict[str, tuple[str, ...]] = {
         "Why do my reflectance values look 100 times too high?",
     ),
     "interface": (
-        "How do I make the panel larger?",
-        "How do I float the dock as a separate window?",
+        "How do I make the window larger?",
+        "How do I keep the window above the QGIS map?",
+        "Why do I see scroll bars in the window?",
+        "The window opened off screen: how do I get it back?",
         "Does the plugin support a dark theme?",
         "What keyboard shortcuts are there?",
     ),

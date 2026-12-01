@@ -205,7 +205,7 @@ class SpectralLibraryStore:
                 self._conn.execute(
                     "INSERT OR IGNORE INTO gpkg_contents (table_name, data_type, identifier, description, last_change) "
                     "VALUES (?, 'attributes', ?, ?, ?)",
-                    (table, table, f"Spectral Manager: {table}", now),
+                    (table, table, f"Speclib Studio: {table}", now),
                 )
 
     # -- libraries --------------------------------------------------------

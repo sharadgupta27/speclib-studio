@@ -12,7 +12,7 @@ QGIS install (ideally once on QGIS 3.28-3.4x/PyQt5 and once on QGIS
 - [ ] `scripts/dev_install.ps1` symlinks (or copies) the plugin into your
       QGIS profile; it appears and enables cleanly in the Plugin Manager.
 - [ ] On a QGIS Python missing `scipy`/`matplotlib`, clicking the toolbar
-      icon opens **Spectral Manager Settings** (not the dock); the package
+      icon opens **Speclib Studio Settings** (not the main window); the package
       table correctly shows each required/optional package's installed
       version (or "Not installed") and a red "Missing"/orange "Outdated"/
       green "OK" status.
@@ -32,12 +32,12 @@ QGIS install (ideally once on QGIS 3.28-3.4x/PyQt5 and once on QGIS
       persists and `ensure_venv_packages_available()` re-activates it on
       the next QGIS session.
 - [ ] With dependencies satisfied, the toolbar icon now opens the actual
-      dock instead of Settings.
-- [ ] **Plugins → Spectral Manager → Spectral Manager Settings…** opens
+      Speclib Studio window instead of Settings.
+- [ ] **Plugins → Speclib Studio → Speclib Studio Settings…** opens
       the same dialog on demand, even when nothing is missing (useful for
       re-installing/inspecting versions).
 - [ ] On Windows specifically: after a fresh isolated-venv install (no
-      prior scipy/matplotlib in QGIS's own Python), opening the dock and
+      prior scipy/matplotlib in QGIS's own Python), opening the window and
       plotting a spectrum (which imports `matplotlib`/`numpy` from the
       venv) does **not** raise a `DLL load failed` error: this is the
       scenario `_configure_windows_dll_paths` exists for.
@@ -160,16 +160,17 @@ The headless harness covers these. Re-check them by hand in the real GUI.
       locations on the map" puts it at the clicked pixel.
 - [ ] Double-click a ranked match: its library is selected and its row
       highlighted.
-- [ ] Dock width: drag the dock narrow, medium and wide. The layout
+- [ ] Window width: drag the window narrow, medium and wide. The layout
       switches between stacked, two-column and three-column, and the
-      toolbar becomes icon-only below ~520 px.
+      toolbar becomes icon-only below ~760 px; at ~470 px there is no
+      horizontal scroll bar.
 - [ ] QGIS dark theme (Settings ▸ Options ▸ General ▸ UI theme = Night
       Mapping): the plot background, text, chips and table are all
       readable.
 
 ### 6d. Help assistant (1.6, question database 1.7)
 
-- [ ] F1 in the dock and in each dialog opens the help window on the right topic; the Help button in each dialog does the same.
+- [ ] F1 in the main window and in each dialog opens the help window on the right topic; the Help button in each dialog does the same.
 - [ ] Ask "How do I run continuum removal?": the answer shows Theory and How to do it, and the Process chain panel shows the flowchart; Save flowchart writes a PNG.
 - [ ] Type keywords slowly ("smo", "band dep", "sentinel offs"): the question list re-ranks as you type and the best answer opens without pressing Enter.
 - [ ] Click another question in the list: only that answer is shown (no transcript to scroll).
@@ -178,7 +179,33 @@ The headless harness covers these. Re-check them by hand in the real GUI.
 - [ ] Save answer as PDF: the PDF contains the answer text and the flowchart.
 - [ ] Resize, maximise and close the help window; it reopens at the same size.
 - [ ] Optional: with the anthropic package and an API key, set Answers from to Claude online and ask a general question; the answer has a flowchart when it is about a process.
-- [ ] Help > Pop out into a resizable window floats the dock; unchecking docks it again.
+
+### 6e. Standalone window (1.8)
+
+- [ ] The toolbar icon opens Speclib Studio in its own window with its
+      own taskbar button; it cannot be docked into the QGIS main window.
+- [ ] Minimise it, then click the toolbar icon: it comes back. Maximise
+      and restore work; the window can be moved to a second monitor.
+- [ ] Close and reopen it (and restart QGIS): it reopens at the same size
+      and place. Unplug the monitor it was on (or change the resolution):
+      it reopens on a visible screen.
+- [ ] On a 1366×768 screen, or 1920×1080 at 150 % scaling, with a picked
+      pixel: header, toolbar, pixel card, chips, plot and match list are
+      all visible without scrolling. Make the window very small: scroll
+      bars appear and every control stays reachable.
+- [ ] Keep on top of QGIS: the window stays above the map while you click
+      pixels; switching it off lets QGIS cover it again. Without it, a
+      picked pixel still brings the window forward and the next map click
+      works without first clicking the map.
+- [ ] Click a map point with no raster: the message appears in the
+      Speclib Studio window (in the QGIS message bar when the window is
+      minimised).
+- [ ] Help ▸ Reset window size and position fits it to the current screen.
+- [ ] F1 / Help opens the help window above Speclib Studio, also with
+      Keep on top switched on.
+- [ ] Every dialog opens fully on screen at 125 % and 150 % scaling.
+- [ ] Closing QGIS with the window open closes it too (no lingering
+      process), and disabling the plugin closes it.
 
 ## 7. Processing (plan section 4)
 
@@ -205,7 +232,7 @@ The headless harness covers these. Re-check them by hand in the real GUI.
 
 ## 9. External libraries (ecosis.org / JHU-ASTER-ECOSTRESS / USGS SP07)
 
-- [ ] Import ▸ "External libraries…" opens a non-modal dialog; the dock and map
+- [ ] Import ▸ "External libraries…" opens a non-modal dialog; the main window and map
       canvas stay usable while it's open.
 - [ ] **ecosis.org tab**: search a real term (e.g. "quercus"); results
       populate with a total count and taxon/location text; Next/Previous
@@ -247,5 +274,5 @@ The headless harness covers these. Re-check them by hand in the real GUI.
 - [ ] Everything above on QGIS 3.28 (PyQt5) and QGIS 4.x (PyQt6): no
       enum-related crashes (`Qt.AlignmentFlag.AlignCenter` vs. flattened
       `Qt.AlignCenter`, `QAction` import location, etc.).
-- [ ] Dock docks/undocks/closes/reopens without leaking the map tool (pixel
+- [ ] The window closes/reopens without leaking the map tool (pixel
       picking un-toggles itself if you switch to QGIS's own pan/zoom tool).

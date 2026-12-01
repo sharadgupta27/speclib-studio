@@ -282,7 +282,7 @@ class HelpEngine:
         if _GREETING_RE.match(question.lower()):
             return Answer(
                 question, None, kind="greeting",
-                message="Hello! Ask me anything about Spectral Manager: how to run a processing step, what a "
+                message="Hello! Ask me anything about Speclib Studio: how to run a processing step, what a "
                         "metric means, which image formats work, or how to fix a problem.",
                 alternatives=[TOPICS_BY_ID["getting_started"], TOPICS_BY_ID["pick_pixel"], TOPICS_BY_ID["similarity_metrics"]],
             )

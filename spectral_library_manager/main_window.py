@@ -1,15 +1,23 @@
-"""Assembles the Spectral Manager dock and wires every widget signal to the
-:class:`SpectralLibraryStore` and to QGIS itself (map tool, layer linkage,
-samples layers, raster pixel reading).
+"""The Speclib Studio main window: assembles the interface and wires every
+widget signal to the :class:`SpectralLibraryStore` and to QGIS itself (map
+tool, layer linkage, samples layers, raster pixel reading).
+
+It is a standalone top-level window, not a dock: it has its own taskbar
+entry, can be minimised, maximised and resized freely, and never snaps
+into the QGIS main window. Its size and position are remembered and
+checked against the screens available at the next start.
 
 Layout: a header naming the open store, one toolbar of grouped actions, a
 context-sensitive hint line, and the work area. The work area adapts to
-the dock's width:
+the window's width:
 
 - **wide** (≥ 1050 px): three columns (libraries | spectra | plot),
 - **medium**: libraries above spectra, the plot beside them,
-- **narrow** (a typical side dock): everything stacked, with icon-only
-  toolbar buttons.
+- **narrow**: everything stacked, with icon-only toolbar buttons.
+
+Everything sits in a scroll area: on a screen too small for the current
+layout's minimum size, scroll bars appear instead of widgets being
+squeezed or cut off.
 """
 
 from __future__ import annotations
@@ -19,18 +27,21 @@ import sqlite3
 
 import numpy as np
 from qgis.core import QgsApplication, QgsProject, QgsRasterLayer, QgsSettings
-from qgis.PyQt.QtCore import QSize, Qt
-from qgis.PyQt.QtGui import QColor, QKeySequence
+from qgis.PyQt.QtCore import QByteArray, QSize, Qt
+from qgis.PyQt.QtGui import QColor, QIcon, QKeySequence
 from qgis.PyQt.QtWidgets import (
+    QBoxLayout,
     QDialog,
-    QDockWidget,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMainWindow,
     QMenu,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QToolButton,
@@ -39,9 +50,9 @@ from qgis.PyQt.QtWidgets import (
 )
 
 try:
-    from qgis.PyQt.QtGui import QShortcut  # Qt6
+    from qgis.PyQt.QtGui import QAction, QShortcut  # Qt6
 except ImportError:  # Qt5
-    from qgis.PyQt.QtWidgets import QShortcut
+    from qgis.PyQt.QtWidgets import QAction, QShortcut
 
 from .core import examples, processing
 from .core.db import BulkAddReport, SpectralLibraryStore
@@ -62,7 +73,7 @@ from .gis.pixel_extraction import (
     to_layer_crs,
 )
 from .gis.tasks import RankLibraryTask
-from .widgets import theme
+from .widgets import screen_fit, theme
 from .widgets.export_dialog import MLExportDialog
 from .widgets.import_dialog import ImportDialog
 from .widgets.library_panel import LibraryPanel
@@ -78,22 +89,77 @@ from .widgets.smooth_dialog import SmoothDialog
 from .widgets.spectra_table import NORMALIZE_METHODS, SpectraTablePanel
 
 SETTINGS_KEY_LAST_STORE = "spectral_manager/last_store_path"
-SETTINGS_KEY_WINDOW = "spectral_manager/pixel_window"
+SETTINGS_KEY_WINDOW = "spectral_manager/pixel_window"  # pixel averaging window (1/3/5), not the GUI window
+SETTINGS_KEY_GEOMETRY = "spectral_manager/main_window_geometry"
+SETTINGS_KEY_ON_TOP = "spectral_manager/keep_on_top"
 # Unchanged since 1.0 so existing stores reuse their example library instead of gaining a second one.
 QUICK_START_LIBRARY_NAME = "Quick start (soil & vegetation)"
 PLUGIN_DIR = os.path.dirname(__file__)
 MAX_PINS = 6
+WINDOW_TITLE = "Speclib Studio"
+DEFAULT_WINDOW_SIZE = QSize(1320, 860)
+MIN_WINDOW_SIZE = QSize(400, 320)
 _WIDE, _MEDIUM, _NARROW = "wide", "medium", "narrow"
+WIDE_MIN_WIDTH, MEDIUM_MIN_WIDTH = 1050, 640
+# Below this width the toolbar shows icons only (with tooltips), so the
+# window can be made narrow enough to sit beside the QGIS map.
+TOOLBAR_TEXT_MIN_WIDTH = 760
 
 
 def _plural(n: int, singular: str, plural: str | None = None) -> str:
     return f"{n} {singular if n == 1 else (plural or singular + 's')}"
 
 
-class SpectralManagerDockWidget(QDockWidget):
+def layout_mode_for_width(width: int) -> str:
+    """The responsive layout used at a given window width."""
+
+    return _WIDE if width >= WIDE_MIN_WIDTH else (_MEDIUM if width >= MEDIUM_MIN_WIDTH else _NARROW)
+
+
+class _ContentLayout(QVBoxLayout):
+    """Top-level layout of the scrolled content.
+
+    A resizable QScrollArea gives content whose layout reports
+    height-for-width (any word-wrapped label inside does) its *preferred*
+    height for the current width, so it would scroll whenever the window is
+    shorter than everything at full size. Hiding height-for-width here makes
+    it use the true minimum size instead: the panels shrink first, and the
+    window scrolls only below that minimum. Nested layouts still wrap text.
+    """
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt API
+        return False
+
+
+def _real_message_bar():
+    """A QGIS message bar for in-window notifications, or ``None`` when
+    ``qgis.gui`` is not the real QGIS API (unit tests run against a stub)."""
+
+    try:
+        from qgis.gui import QgsMessageBar
+
+        if isinstance(QgsMessageBar, type) and issubclass(QgsMessageBar, QWidget):
+            return QgsMessageBar()
+    except Exception:  # noqa: BLE001 - notifications then go to the QGIS main window
+        pass
+    return None
+
+
+class SpectralManagerWindow(QMainWindow):
+    """Standalone, resizable and minimisable Speclib Studio window.
+
+    It is deliberately created without a parent: a parented top-level window
+    on Windows is "owned" by QGIS, so it has no taskbar button and minimises
+    to a stub above the desktop. ``plugin.py`` keeps the only reference and
+    closes it on unload and when QGIS quits.
+    """
+
     def __init__(self, iface, parent=None):
-        super().__init__("Spectral Manager", parent)
-        self.setObjectName("SpectralManagerDockWidget")
+        super().__init__(parent)
+        self.setObjectName("SpectralManagerWindow")
+        self.setWindowTitle(WINDOW_TITLE)
+        self.setWindowIcon(QIcon(os.path.join(PLUGIN_DIR, "resources", "icon.svg")))
+        self.setMinimumSize(MIN_WINDOW_SIZE)
         self._iface = iface
         self._store: SpectralLibraryStore | None = None
         self._current_library_id: int | None = None
@@ -108,11 +174,13 @@ class SpectralManagerDockWidget(QDockWidget):
         self._pins: list[PixelReading] = []
         self._markers: list = []
         self._layout_mode: str | None = None
+        self._toolbar_text: bool | None = None
 
         self._build_ui()
         self._apply_stylesheet()
         self._wire_signals()
         self._refresh_recent_store_chip()
+        self._restore_window_state()
         try:
             window = int(QgsSettings().value(SETTINGS_KEY_WINDOW, 1))
         except (TypeError, ValueError):
@@ -127,13 +195,27 @@ class SpectralManagerDockWidget(QDockWidget):
     def _build_ui(self) -> None:
         outer = QWidget()
         outer.setObjectName("SpectralManagerRoot")
-        outer_layout = QVBoxLayout(outer)
-        outer_layout.setContentsMargins(6, 6, 6, 6)
+        outer_layout = _ContentLayout(outer)
+        outer_layout.setContentsMargins(8, 8, 8, 8)
+        outer_layout.setSpacing(6)
+        # Notifications appear inside this window (it often covers the QGIS
+        # main window, whose own message bar would then be hidden).
+        self.message_bar = _real_message_bar()
+        if self.message_bar is not None:
+            outer_layout.addWidget(self.message_bar)
         self.stacked = QStackedWidget()
-        outer_layout.addWidget(self.stacked)
+        outer_layout.addWidget(self.stacked, stretch=1)
         self.stacked.addWidget(self._build_empty_state_page())
         self.stacked.addWidget(self._build_main_page())
-        self.setWidget(outer)
+
+        # On a screen smaller than the layout's minimum size, scroll instead
+        # of squeezing or clipping widgets.
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setObjectName("SpectralManagerScroll")
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setWidget(outer)
+        self.setCentralWidget(self.scroll_area)
 
     def _build_empty_state_page(self) -> QWidget:
         page = QWidget()
@@ -147,9 +229,10 @@ class SpectralManagerDockWidget(QDockWidget):
         layout.addWidget(icon_label)
         layout.addSpacing(10)
 
-        heading = QLabel("Spectral Library Manager")
+        heading = QLabel("Speclib Studio")
         heading.setObjectName("EmptyStateHeading")
         heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        heading.setWordWrap(True)  # large type: wraps in a narrow window instead of widening it
         layout.addWidget(heading)
         body = QLabel(
             "Keep field and lab spectra in one GeoPackage store, compare them with any image you can open in "
@@ -161,7 +244,8 @@ class SpectralManagerDockWidget(QDockWidget):
         layout.addWidget(body)
         layout.addSpacing(16)
 
-        buttons = QHBoxLayout()
+        # Side by side, or stacked in a narrow window (see _apply_responsive_layout).
+        buttons = self._welcome_buttons = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.new_store_button = QPushButton(theme.icon("new-database-white"), "Create new store…")
         self.new_store_button.setObjectName("PrimaryButton")
         self.new_store_button.setToolTip("Create a new, empty GeoPackage-backed spectral library store")
@@ -260,8 +344,13 @@ class SpectralManagerDockWidget(QDockWidget):
         name_col.setSpacing(0)
         self.store_name_label = QLabel("")
         self.store_name_label.setObjectName("HeaderStoreName")
+        # A long file name must not hold the window wide: it gives up width
+        # (the full path stays in the tooltip) and the counts line wraps.
+        self.store_name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.store_name_label.setMinimumWidth(80)
         self.store_counts_label = QLabel("")
         self.store_counts_label.setObjectName("HeaderCounts")
+        self.store_counts_label.setWordWrap(True)
         name_col.addWidget(self.store_name_label)
         name_col.addWidget(self.store_counts_label)
         header_layout.addLayout(name_col, stretch=1)
@@ -269,6 +358,19 @@ class SpectralManagerDockWidget(QDockWidget):
         self.switch_store_button.setObjectName("FlatIconButton")
         self.switch_store_button.setToolTip("Close this store and open or create another one")
         header_layout.addWidget(self.switch_store_button)
+        self.on_top_action = QAction(theme.icon("pin"), "Keep on top of QGIS", self)
+        self.on_top_action.setCheckable(True)
+        self.on_top_action.setToolTip(
+            "Keep this window above the QGIS main window, so results stay visible while you click "
+            "pixels on the map (click again to release)"
+        )
+        self.on_top_button = QToolButton()
+        self.on_top_button.setObjectName("FlatIconButton")
+        self.on_top_button.setDefaultAction(self.on_top_action)
+        self.on_top_button.setIconSize(QSize(16, 16))
+        self.on_top_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.on_top_button.setAutoRaise(True)
+        header_layout.addWidget(self.on_top_button)
         layout.addWidget(header)
 
         # One toolbar, grouped by task.
@@ -325,10 +427,10 @@ class SpectralManagerDockWidget(QDockWidget):
             action.setData(topic_id)
             self.help_topic_actions.append(action)
         help_menu.addSeparator()
-        self.float_action = help_menu.addAction(theme.icon("layers"), "Pop out into a resizable window")
-        self.float_action.setCheckable(True)
-        self.float_action.setToolTip("Float the dock as a free window you can move and resize anywhere (uncheck to dock it again)")
-        self.about_action = help_menu.addAction(theme.icon("leaf"), "About Spectral Manager")
+        help_menu.addAction(self.on_top_action)
+        self.reset_window_action = help_menu.addAction(theme.icon("layers"), "Reset window size and position")
+        self.reset_window_action.setToolTip("Fit the window to the current screen and centre it")
+        self.about_action = help_menu.addAction(theme.icon("leaf"), "About Speclib Studio")
         self.help_button = self._toolbar_button("info", "Help", "Help assistant, user guide and window options (F1)", help_menu)
 
         self._toolbar_buttons = (
@@ -370,7 +472,20 @@ class SpectralManagerDockWidget(QDockWidget):
 
     def _apply_responsive_layout(self, force: bool = False) -> None:
         width = self.width()
-        mode = _WIDE if width >= 1050 else (_MEDIUM if width >= 640 else _NARROW)
+        # Icon-only toolbar on narrow windows; decided from the window width
+        # (not the content's), so it can never hold the window wider.
+        toolbar_text = width >= TOOLBAR_TEXT_MIN_WIDTH
+        if toolbar_text != self._toolbar_text or force:
+            self._toolbar_text = toolbar_text
+            style = Qt.ToolButtonStyle.ToolButtonTextBesideIcon if toolbar_text else Qt.ToolButtonStyle.ToolButtonIconOnly
+            for button in self._toolbar_buttons:
+                button.setToolButtonStyle(style)
+            self.on_top_button.setToolButtonStyle(style)
+            self.switch_store_button.setText("Change store…" if toolbar_text else "")
+            self._welcome_buttons.setDirection(
+                QBoxLayout.Direction.LeftToRight if toolbar_text else QBoxLayout.Direction.TopToBottom
+            )
+        mode = layout_mode_for_width(width)
         if mode == self._layout_mode and not force:
             return
         self._layout_mode = mode
@@ -393,9 +508,6 @@ class SpectralManagerDockWidget(QDockWidget):
         self.plot_panel.set_compact(mode == _NARROW)
         self.spectra_table.set_compact(mode == _NARROW)
         self.library_panel.set_compact(mode == _NARROW)
-        style = Qt.ToolButtonStyle.ToolButtonIconOnly if width < 520 else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        for button in self._toolbar_buttons:
-            button.setToolButtonStyle(style)
 
     def layout_mode(self) -> str:
         return self._layout_mode or _WIDE
@@ -443,8 +555,8 @@ class SpectralManagerDockWidget(QDockWidget):
         self.help_guide_action.triggered.connect(lambda: self._open_help("getting_started"))
         for action in self.help_topic_actions:
             action.triggered.connect(lambda _c=False, a=action: self._open_help(a.data()))
-        self.float_action.toggled.connect(self._set_floating)
-        self.topLevelChanged.connect(self._on_top_level_changed)
+        self.on_top_action.toggled.connect(self._set_keep_on_top)
+        self.reset_window_action.triggered.connect(self.reset_window_geometry)
         self.about_action.triggered.connect(self._show_about)
         help_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.HelpContents), self)
         help_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -454,31 +566,99 @@ class SpectralManagerDockWidget(QDockWidget):
     def _open_help(self, topic_id: str | None = None) -> None:
         from .widgets.help_assistant import show_help
 
-        show_help(self._iface.mainWindow() if self._iface is not None else self, topic_id=topic_id)
+        show_help(self, topic_id=topic_id)
 
-    def _set_floating(self, floating: bool) -> None:
-        """Pops the dock out as a free, resizable window (or docks it back)."""
+    # -- window management -----------------------------------------------------
+    def _qgis_main_window(self):
+        try:
+            return self._iface.mainWindow() if self._iface is not None else None
+        except Exception:  # noqa: BLE001
+            return None
 
-        if floating == self.isFloating():
+    def _restore_window_state(self) -> None:
+        """Last size/position if it still fits a connected screen, otherwise
+        a default size fitted to the screen QGIS is on."""
+
+        settings = QgsSettings()
+        geometry = settings.value(SETTINGS_KEY_GEOMETRY, None)
+        restored = False
+        if isinstance(geometry, QByteArray) and not geometry.isEmpty():
+            restored = bool(self.restoreGeometry(geometry))
+        if restored:
+            screen_fit.ensure_on_screen(self)
+        else:
+            self.reset_window_geometry()
+        on_top = settings.value(SETTINGS_KEY_ON_TOP, False, type=bool)
+        self.on_top_action.blockSignals(True)
+        self.on_top_action.setChecked(bool(on_top))
+        self.on_top_action.blockSignals(False)
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, bool(on_top))
+
+    def reset_window_geometry(self) -> None:
+        """Default size, fitted to (and centred on) the screen QGIS is on."""
+
+        main = self._qgis_main_window()
+        if isinstance(main, QWidget) and main.screen() is not None and self.screen() is not main.screen():
+            try:
+                self.setScreen(main.screen())
+            except Exception:  # noqa: BLE001 - Qt5 has no setScreen; the primary screen is fine
+                pass
+        if self.isMaximized() or self.isFullScreen():
+            self.showNormal()
+        screen_fit.fit_to_screen(self, DEFAULT_WINDOW_SIZE, center=True)
+
+    def save_window_state(self) -> None:
+        try:
+            QgsSettings().setValue(SETTINGS_KEY_GEOMETRY, self.saveGeometry())
+        except RuntimeError:  # window already deleted during QGIS shutdown
+            pass
+
+    def _set_keep_on_top(self, on_top: bool) -> None:
+        QgsSettings().setValue(SETTINGS_KEY_ON_TOP, bool(on_top))
+        if bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) == on_top:
             return
-        self.setFeatures(
-            QDockWidget.DockWidgetFeature.DockWidgetMovable
-            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
-            | QDockWidget.DockWidgetFeature.DockWidgetClosable
-        )
-        self.setFloating(floating)
-        if floating:
-            screen = self.screen().availableGeometry() if self.screen() is not None else None
-            width = min(1320, int(screen.width() * 0.85)) if screen is not None else 1280
-            height = min(860, int(screen.height() * 0.85)) if screen is not None else 820
-            self.resize(width, height)
-            if screen is not None:
-                self.move(screen.center().x() - width // 2, screen.center().y() - height // 2)
+        was_visible, was_minimized = self.isVisible(), self.isMinimized()
+        geometry = self.saveGeometry()
+        # Changing window flags re-creates the native window and hides it.
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on_top)
+        if was_visible:
+            self.restoreGeometry(geometry)
+            if was_minimized:
+                self.showMinimized()
+            else:
+                self.show()
 
-    def _on_top_level_changed(self, floating: bool) -> None:
-        self.float_action.blockSignals(True)
-        self.float_action.setChecked(floating)
-        self.float_action.blockSignals(False)
+    def bring_to_front(self) -> None:
+        """Shows the window (restoring it if minimised) and focuses it."""
+
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _keep_results_visible(self) -> None:
+        """After a pixel is picked on the map, lift this window above QGIS
+        without taking keyboard focus from the map canvas, so the result is
+        visible and the next click still goes to the map."""
+
+        if self.isVisible() and not self.isMinimized():
+            self.raise_()
+
+    def _notify(self, level: str, text: str) -> None:
+        """Shows a message in this window's message bar, or in the QGIS
+        main window's when this window is hidden or minimised.
+        ``level`` is ``info``, ``success``, ``warning`` or ``critical``."""
+
+        own = self.message_bar is not None and self.isVisible() and not self.isMinimized()
+        bar = self.message_bar if own else self._iface.messageBar()
+        push = getattr(bar, f"push{level.capitalize()}")
+        push("" if own else WINDOW_TITLE, text)
+
+    def _update_window_title(self) -> None:
+        name = os.path.basename(self._store.path) if self._store is not None else ""
+        self.setWindowTitle(f"{name} - {WINDOW_TITLE}" if name else WINDOW_TITLE)
 
     def _show_about(self) -> None:
         version = "?"
@@ -488,7 +668,7 @@ class SpectralManagerDockWidget(QDockWidget):
         except OSError:
             pass
         QMessageBox.about(
-            self, "About Spectral Manager",
+            self, "About Speclib Studio",
             f"<b>Spectral Library &amp; Field Spectroscopy Manager</b> {version}<br><br>"
             "Field and lab spectral libraries in a GeoPackage store, pixel spectra from any image QGIS opens, "
             "similarity ranking, spectral indices and ML-ready export.<br><br>"
@@ -546,6 +726,7 @@ class SpectralManagerDockWidget(QDockWidget):
         self.plot_panel.show_match_controls(False)
         self._refresh_recent_store_chip()
         self.stacked.setCurrentIndex(0)
+        self._update_window_title()
 
     def _open_store(self, path: str) -> None:
         try:
@@ -562,6 +743,7 @@ class SpectralManagerDockWidget(QDockWidget):
         self.store_name_label.setText(os.path.basename(path))
         self.store_name_label.setToolTip(path)
         self.stacked.setCurrentIndex(1)
+        self._update_window_title()
         self._refresh_libraries()
 
     def _create_library(self, name: str, description: str = "") -> Library:
@@ -712,7 +894,7 @@ class SpectralManagerDockWidget(QDockWidget):
         report = self._persist(examples.build_example_pairs(), library.id)
         self._refresh_libraries(select_id=library.id)
         if report.duplicates_skipped and not report.new_spectra:
-            self._iface.messageBar().pushInfo("Spectral Manager", "The example spectra are already in this store.")
+            self._notify("info", "The example spectra are already in this store.")
 
     # -- import --------------------------------------------------------
     def _on_import_clicked(self) -> None:
@@ -781,8 +963,8 @@ class SpectralManagerDockWidget(QDockWidget):
         n_linked = apply_links(
             self._store, preview, layer, layer.id(), populate_location=wizard.result_populate_location()
         )
-        self._iface.messageBar().pushSuccess(
-            "Spectral Manager", f"Linked {_plural(n_linked, 'sample')} to features of “{layer.name()}”."
+        self._notify(
+            "success", f"Linked {_plural(n_linked, 'sample')} to features of “{layer.name()}”."
         )
         self._invalidate_data()
         self._reload_table()
@@ -830,7 +1012,7 @@ class SpectralManagerDockWidget(QDockWidget):
             box.setDetailedText("\n".join(failed))
             box.exec()
         else:
-            self._iface.messageBar().pushSuccess("Spectral Manager", message)
+            self._notify("success", message)
 
     def _on_resample_requested(self, pairs: list[tuple[Sample, Spectrum]]) -> None:
         sensor = self._pick_sensor(
@@ -956,8 +1138,8 @@ class SpectralManagerDockWidget(QDockWidget):
         except RuntimeError as exc:
             QMessageBox.warning(self, "Could not add layer", str(exc))
             return
-        self._iface.messageBar().pushSuccess(
-            "Spectral Manager", f"Added {_plural(layer.featureCount(), 'sample location')} to the map."
+        self._notify(
+            "success", f"Added {_plural(layer.featureCount(), 'sample location')} to the map."
         )
 
     # -- pixel picking -------------------------------------------------------
@@ -1039,16 +1221,15 @@ class SpectralManagerDockWidget(QDockWidget):
             if len(need.candidates) == 1:
                 settings.sensor_key = need.candidates[0].key
                 save_settings(layer, settings)
-                self._iface.messageBar().pushInfo(
-                    "Spectral Manager",
-                    f"“{layer.name()}” has no wavelength metadata; its {need.n_bands} bands are read as "
+                self._notify(
+                    "info", f"“{layer.name()}” has no wavelength metadata; its {need.n_bands} bands are read as "
                     f"{need.candidates[0].label}. Change this in Map ▸ Raster settings.",
                 )
             elif not ask or not self._edit_raster_settings(layer, prompt=str(need) + "."):
                 return None
             return self._source_for_layer(layer, ask=False)
         except ValueError as exc:
-            self._iface.messageBar().pushWarning("Spectral Manager", str(exc))
+            self._notify("warning", str(exc))
             return None
         self._sources[layer.id()] = source
         return source
@@ -1059,7 +1240,7 @@ class SpectralManagerDockWidget(QDockWidget):
         try:
             inspection = inspect_layer(layer, self._custom_sensors())
         except Exception as exc:  # noqa: BLE001
-            self._iface.messageBar().pushWarning("Spectral Manager", f"Cannot inspect “{layer.name()}”: {exc}")
+            self._notify("warning", f"Cannot inspect “{layer.name()}”: {exc}")
             return False
         if len(inspection.desc.bands) == 1 and inspection.auto_wavelengths is None:
             QMessageBox.information(
@@ -1102,8 +1283,8 @@ class SpectralManagerDockWidget(QDockWidget):
             return
         layer = self._raster_under_click(point)
         if layer is None:
-            self._iface.messageBar().pushInfo(
-                "Spectral Manager", "There is no visible raster layer under that point: add or show an image there."
+            self._notify(
+                "info", "There is no visible raster layer under that point: add or show an image there."
             )
             return
         source = self._source_for_layer(layer)
@@ -1116,13 +1297,14 @@ class SpectralManagerDockWidget(QDockWidget):
         try:
             reading = extract_pixel(source, point, crs, window=self.plot_panel.window_size())
         except ValueError as exc:
-            self._iface.messageBar().pushWarning("Spectral Manager", str(exc))
+            self._notify("warning", str(exc))
             return
         self._last_reading = reading
         self._last_click = (point, crs)
         self._place_marker(point)
         ranking = self._can_rank()
         self.plot_panel.show_pixel(reading, ranking=ranking)
+        self._keep_results_visible()
         if ranking:
             self._rank_reading(reading)
 
@@ -1207,7 +1389,7 @@ class SpectralManagerDockWidget(QDockWidget):
         self._rank_task = None
         self.plot_panel.set_matches([], task.metric)
         if task.error:
-            self._iface.messageBar().pushWarning("Spectral Manager", f"Could not rank the library: {task.error}")
+            self._notify("warning", f"Could not rank the library: {task.error}")
 
     def _on_match_activated(self, match) -> None:
         """Double-click on a match: show it in its library's table."""
@@ -1314,9 +1496,8 @@ class SpectralManagerDockWidget(QDockWidget):
             pairs.append(self._reading_to_pair(rd, code, dlg.sample_type(), dlg.notes() if rd is reading else rd.title))
         report = self._persist(pairs, library_id)
         self._refresh_libraries(select_id=library_id)
-        self._iface.messageBar().pushSuccess(
-            "Spectral Manager",
-            f"Saved {_plural(report.new_spectra, 'pixel spectrum', 'pixel spectra')} to “{self._store.get_library(library_id).name}”.",
+        self._notify(
+            "success", f"Saved {_plural(report.new_spectra, 'pixel spectrum', 'pixel spectra')} to “{self._store.get_library(library_id).name}”.",
         )
 
     @staticmethod
@@ -1344,16 +1525,20 @@ class SpectralManagerDockWidget(QDockWidget):
 
     # -- lifecycle -----------------------------------------------------------
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
-        # QGIS doesn't destroy the dock on its title-bar "x": it's hidden and
-        # reused by plugin.py's _toggle_dock: so the store connection must
-        # stay open here (see shutdown() for the real teardown).
+        # The title-bar "x" only hides the window: plugin.py reuses the same
+        # instance on the next open, so the store connection must stay open
+        # here (see shutdown() for the real teardown).
+        self.save_window_state()
         self.pixel_button.setChecked(False)
         self._remove_markers(keep_pins=False)
         super().closeEvent(event)
 
     def shutdown(self) -> None:
-        """Real teardown, called once from ``plugin.py``'s ``unload()``."""
+        """Real teardown, called once from ``plugin.py`` (plugin unload or
+        QGIS quitting)."""
 
+        if self.isVisible():
+            self.save_window_state()
         try:
             QgsProject.instance().layersRemoved.disconnect(self._on_layers_removed)
         except Exception:  # noqa: BLE001

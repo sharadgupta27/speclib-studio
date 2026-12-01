@@ -25,7 +25,7 @@ from qgis.core import Qgis, QgsBlockingNetworkRequest, QgsMessageLog
 from qgis.PyQt.QtCore import QUrl
 from qgis.PyQt.QtNetwork import QNetworkRequest
 
-LOG_TAG = "Spectral Manager"
+LOG_TAG = "Speclib Studio"
 
 try:
     # QGIS 3.28+/4: QgsBlockingNetworkRequest.ErrorCode.NoError (scoped enum).

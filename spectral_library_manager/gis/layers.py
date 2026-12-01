@@ -25,7 +25,7 @@ from qgis.core import (
 from ..core.exporters import samples_to_geojson_dict
 from ..core.models import SAMPLE_TYPES, Sample
 
-GROUP_NAME = "Spectral Manager"
+GROUP_NAME = "Speclib Studio"
 
 _SAMPLE_TYPE_COLORS: dict[str, str] = {
     "soil": "#8d6e63",

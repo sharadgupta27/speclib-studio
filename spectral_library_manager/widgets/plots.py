@@ -23,6 +23,7 @@ widget palette, so the plot matches QGIS's light or dark theme.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -61,6 +62,7 @@ _Y_LABELS = {
     "first_derivative": "dR/dλ (per µm)",
 }
 _MAX_LEGEND = 12
+_MATCH_LABEL = re.compile(r"^#\d+ ")  # ranked library matches, e.g. "#1 veg-wheat (SAM 14.6°)"
 _MAX_MATCHES_DRAWN = 5
 
 # Spectral regions (nm) and atmospheric water-vapour absorption windows.
@@ -276,11 +278,42 @@ class SpectralCanvas(FigureCanvasQTAgg):
         self.mode = mode
         self.draw_idle()
 
+    # Below this figure height (inches), ranked-match entries ("#1 ...") are
+    # left out of the legend: the "Closest library spectra" list under the
+    # plot shows them with the same colour swatches, and a four-row legend
+    # would otherwise take half of a short plot.
+    COMPACT_LEGEND_HEIGHT_IN = 3.4
+
+    def _compact_legend(self) -> bool:
+        return self.figure.get_figheight() < self.COMPACT_LEGEND_HEIGHT_IN
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        args = getattr(self, "_legend_args", None)
+        if args is None or self._compact_legend() == getattr(self, "_legend_compact", None):
+            return
+        old = getattr(self, "_legend_artist", None)
+        try:
+            if old is not None:
+                old.remove()
+            self._legend(*args)
+            self.draw_idle()
+        except Exception:  # noqa: BLE001 - a legend relayout must never break the plot
+            pass
+
     def _legend(self, ax, colors) -> None:
         """Up to three entries sit inside the axes. More go below the axes in
-        columns, so the legend never hides the curves."""
+        columns, so the legend never hides the curves. On a short plot the
+        ranked matches are left to the match list (see
+        ``COMPACT_LEGEND_HEIGHT_IN``)."""
 
+        self._legend_args, self._legend_artist = (ax, colors), None
+        self._legend_compact = self._compact_legend()
         handles, labels = ax.get_legend_handles_labels()
+        if self._legend_compact and len(handles) > 3:
+            kept = [(h, l) for h, l in zip(handles, labels) if not _MATCH_LABEL.match(l)]
+            if kept:
+                handles, labels = [h for h, _l in kept], [l for _h, l in kept]
         if not handles:
             return
         extra = len(handles) - _MAX_LEGEND
@@ -303,6 +336,7 @@ class SpectralCanvas(FigureCanvasQTAgg):
             legend.get_frame().set_linewidth(0.6)
         for text in legend.get_texts():
             text.set_color(colors["fg"])
+        self._legend_artist = legend
 
     def _plot_series(self, ax, w, y, label: str, color: str, **kwargs) -> None:
         kwargs.setdefault("linewidth", 1.5)

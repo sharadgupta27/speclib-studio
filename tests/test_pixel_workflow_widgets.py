@@ -221,9 +221,9 @@ def test_raster_settings_round_trip_json():
 
 
 def _dock(tmp_path):
-    from spectral_library_manager.dockwidget import SpectralManagerDockWidget
+    from spectral_library_manager.main_window import SpectralManagerWindow
 
-    dock = SpectralManagerDockWidget(MagicMock())
+    dock = SpectralManagerWindow(MagicMock())
     dock._open_store(str(tmp_path / "store.gpkg"))
     return dock
 
@@ -246,7 +246,7 @@ def test_dock_layout_adapts_to_width(qapp, tmp_path):
 
 
 def test_dock_saves_pixel_readings_with_unique_codes_and_location(qapp, tmp_path):
-    from spectral_library_manager.dockwidget import SpectralManagerDockWidget
+    from spectral_library_manager.main_window import SpectralManagerWindow
 
     dock = _dock(tmp_path)
     lib = dock._store.create_library("Image endmembers")
@@ -256,7 +256,7 @@ def test_dock_saves_pixel_readings_with_unique_codes_and_location(qapp, tmp_path
     for _ in range(2):
         code = dock._unique_code(lib.id, "px_a", taken)
         taken.add(code)
-        pairs.append(SpectralManagerDockWidget._reading_to_pair(reading, code, "vegetation", "note"))
+        pairs.append(SpectralManagerWindow._reading_to_pair(reading, code, "vegetation", "note"))
     dock._persist(pairs, lib.id)
     samples = sorted(dock._store.list_samples(library_id=lib.id), key=lambda s: s.sample_code)
     assert [s.sample_code for s in samples] == ["px_a", "px_a_2"]
@@ -267,7 +267,7 @@ def test_dock_saves_pixel_readings_with_unique_codes_and_location(qapp, tmp_path
 
 
 def test_same_pixel_is_keyed_on_layer_and_position():
-    from spectral_library_manager.dockwidget import SpectralManagerDockWidget
+    from spectral_library_manager.main_window import SpectralManagerWindow
 
     def reading(row, col, layer="L1"):
         r = _fake_reading()
@@ -275,7 +275,7 @@ def test_same_pixel_is_keyed_on_layer_and_position():
         r.position = SimpleNamespace(row=row, col=col)
         return r
 
-    same = SpectralManagerDockWidget._same_pixel
+    same = SpectralManagerWindow._same_pixel
     assert same(reading(1, 1), reading(1, 1))
     assert not same(reading(1, 1), reading(1, 2))  # identical values, different pixel
     assert not same(reading(1, 1), reading(1, 1, "L2"))
