@@ -3,7 +3,7 @@
 **Spectral library and field spectroscopy manager for QGIS**
 
 [![QGIS 3.28 – 4.x](https://img.shields.io/badge/QGIS-3.28%20%E2%80%93%204.x-589632?logo=qgis&logoColor=white)](https://qgis.org)
-[![Version 1.8.1](https://img.shields.io/badge/version-1.8.1-2b6cb0)](CHANGELOG.md)
+[![Version 1.8.2](https://img.shields.io/badge/version-1.8.2-2b6cb0)](CHANGELOG.md)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Tests: 388 passing](https://img.shields.io/badge/tests-388%20passing-2f855a)](#tested-on-real-data)
 
@@ -389,10 +389,12 @@ See `docs/ARCHITECTURE.md` for how the code is organised and why, and
 `docs/MANUAL_TEST_CHECKLIST.md` for the checks to run by hand inside QGIS.
 
 To build the zip for the QGIS Plugin Repository and run every check its
-upload validator applies (plus version, syntax, icon and secret checks):
+upload validator and security scan apply (plus version, syntax, icon and
+licence checks), then the Qt6 enum check with QGIS's own Python:
 
 ```powershell
 python scripts/package_plugin.py      # writes dist/spectral_library_manager-<version>.zip
+& "C:\Program Files\QGIS 4.0.3\bin\python-qgis.bat" scripts\check_qt6_enums.py spectral_library_manager
 ```
 
 The README screenshots are taken from the real plugin running headlessly in

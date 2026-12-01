@@ -3,3 +3,7 @@ pytest>=7.0
 PyQt5>=5.15
 pyarrow>=10.0
 spectral>=0.23
+# release checks (scripts/package_plugin.py), as run by plugins.qgis.org
+bandit>=1.8
+detect-secrets>=1.5
+flake8>=7.0

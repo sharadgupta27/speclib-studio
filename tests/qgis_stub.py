@@ -30,9 +30,19 @@ import sys
 import types
 
 
+class _AutoConst(int):
+    """An int 0 that also allows scoped enum access, e.g.
+    ``QgsBlockingNetworkRequest.ErrorCode.NoError`` (Qt6-style)."""
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return _AutoConst(0)
+
+
 class _AutoMeta(type):
     def __getattr__(cls, name):  # class-level constants, e.g. QgsTask.CanCancel
-        return 0
+        return _AutoConst(0)
 
 
 class _AutoObject(metaclass=_AutoMeta):

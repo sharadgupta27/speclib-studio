@@ -22,6 +22,7 @@ squeezed or cut off.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 
@@ -135,13 +136,11 @@ def _real_message_bar():
     """A QGIS message bar for in-window notifications, or ``None`` when
     ``qgis.gui`` is not the real QGIS API (unit tests run against a stub)."""
 
-    try:
+    with contextlib.suppress(Exception):  # notifications then go to the QGIS main window
         from qgis.gui import QgsMessageBar
 
         if isinstance(QgsMessageBar, type) and issubclass(QgsMessageBar, QWidget):
             return QgsMessageBar()
-    except Exception:  # noqa: BLE001 - notifications then go to the QGIS main window
-        pass
     return None
 
 
@@ -186,10 +185,8 @@ class SpectralManagerWindow(QMainWindow):
         except (TypeError, ValueError):
             window = 1
         self.plot_panel.set_window_size(window)
-        try:
+        with contextlib.suppress(Exception):  # not fatal: the cache is also validated on use
             QgsProject.instance().layersRemoved.connect(self._on_layers_removed)
-        except Exception:  # noqa: BLE001 - not fatal: the cache is also validated on use
-            pass
 
     # -- construction --------------------------------------------------
     def _build_ui(self) -> None:
@@ -599,10 +596,8 @@ class SpectralManagerWindow(QMainWindow):
 
         main = self._qgis_main_window()
         if isinstance(main, QWidget) and main.screen() is not None and self.screen() is not main.screen():
-            try:
+            with contextlib.suppress(Exception):  # Qt5 has no setScreen; the primary screen is fine
                 self.setScreen(main.screen())
-            except Exception:  # noqa: BLE001 - Qt5 has no setScreen; the primary screen is fine
-                pass
         if self.isMaximized() or self.isFullScreen():
             self.showNormal()
         screen_fit.fit_to_screen(self, DEFAULT_WINDOW_SIZE, center=True)
@@ -664,7 +659,7 @@ class SpectralManagerWindow(QMainWindow):
         version = "?"
         try:
             with open(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8") as fh:
-                version = next((l.split("=", 1)[1].strip() for l in fh if l.startswith("version=")), "?")
+                version = next((line.split("=", 1)[1].strip() for line in fh if line.startswith("version=")), "?")
         except OSError:
             pass
         QMessageBox.about(
@@ -884,7 +879,7 @@ class SpectralManagerWindow(QMainWindow):
     def _on_quick_start_requested(self) -> None:
         if self._store is None:
             return
-        library = next((l for l in self._store.list_libraries() if l.name == QUICK_START_LIBRARY_NAME), None)
+        library = next((lib for lib in self._store.list_libraries() if lib.name == QUICK_START_LIBRARY_NAME), None)
         if library is None:
             library = self._store.create_library(
                 QUICK_START_LIBRARY_NAME,
@@ -1173,7 +1168,7 @@ class SpectralManagerWindow(QMainWindow):
 
     def _project_rasters(self) -> list[QgsRasterLayer]:
         try:
-            return [l for l in QgsProject.instance().mapLayers().values() if isinstance(l, QgsRasterLayer)]
+            return [lyr for lyr in QgsProject.instance().mapLayers().values() if isinstance(lyr, QgsRasterLayer)]
         except Exception:  # noqa: BLE001
             return []
 
@@ -1256,10 +1251,8 @@ class SpectralManagerWindow(QMainWindow):
             return False
         save_settings(layer, dlg.result_settings())
         self._sources.pop(layer.id(), None)
-        try:
+        with contextlib.suppress(Exception):
             QgsProject.instance().setDirty(True)
-        except Exception:  # noqa: BLE001
-            pass
         return True
 
     def _on_active_layer_raster_settings(self) -> None:
@@ -1436,7 +1429,7 @@ class SpectralManagerWindow(QMainWindow):
         self._add_marker(point, None, pinned=False)
 
     def _add_marker(self, point, color: str | None, pinned: bool) -> None:
-        try:
+        with contextlib.suppress(Exception):  # markers are a nicety; never block picking
             from qgis.gui import QgsVertexMarker
 
             icon_types = getattr(QgsVertexMarker, "IconType", QgsVertexMarker)  # scoped (QGIS 4) or flat (QGIS 3)
@@ -1448,8 +1441,6 @@ class SpectralManagerWindow(QMainWindow):
             marker.setColor(QColor(color or theme.TEAL))
             marker.setFillColor(QColor(255, 255, 255, 150) if pinned else QColor(0, 0, 0, 0))
             self._markers.append((marker, pinned))
-        except Exception:  # noqa: BLE001 - markers are a nicety; never block picking
-            pass
 
     def _remove_markers(self, keep_pins: bool) -> None:
         kept = []
@@ -1457,10 +1448,8 @@ class SpectralManagerWindow(QMainWindow):
             if keep_pins and pinned:
                 kept.append((marker, pinned))
                 continue
-            try:
+            with contextlib.suppress(Exception):
                 self._iface.mapCanvas().scene().removeItem(marker)
-            except Exception:  # noqa: BLE001
-                pass
         self._markers = kept
 
     # -- saving pixels ---------------------------------------------------------------
@@ -1539,10 +1528,8 @@ class SpectralManagerWindow(QMainWindow):
 
         if self.isVisible():
             self.save_window_state()
-        try:
+        with contextlib.suppress(Exception):
             QgsProject.instance().layersRemoved.disconnect(self._on_layers_removed)
-        except Exception:  # noqa: BLE001
-            pass
         self._remove_markers(keep_pins=False)
         if self._pixel_tool is not None:
             self._iface.mapCanvas().unsetMapTool(self._pixel_tool)

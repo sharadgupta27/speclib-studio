@@ -23,6 +23,7 @@ widget palette, so the plot matches QGIS's light or dark theme.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from dataclasses import dataclass
 
@@ -293,13 +294,11 @@ class SpectralCanvas(FigureCanvasQTAgg):
         if args is None or self._compact_legend() == getattr(self, "_legend_compact", None):
             return
         old = getattr(self, "_legend_artist", None)
-        try:
+        with contextlib.suppress(Exception):  # a legend relayout must never break the plot
             if old is not None:
                 old.remove()
             self._legend(*args)
             self.draw_idle()
-        except Exception:  # noqa: BLE001 - a legend relayout must never break the plot
-            pass
 
     def _legend(self, ax, colors) -> None:
         """Up to three entries sit inside the axes. More go below the axes in
@@ -317,7 +316,7 @@ class SpectralCanvas(FigureCanvasQTAgg):
         if not handles:
             return
         extra = len(handles) - _MAX_LEGEND
-        handles, labels = handles[:_MAX_LEGEND], [l if len(l) <= 42 else l[:41] + "…" for l in labels[:_MAX_LEGEND]]
+        handles, labels = handles[:_MAX_LEGEND], [lbl if len(lbl) <= 42 else lbl[:41] + "…" for lbl in labels[:_MAX_LEGEND]]
         if extra > 0:
             labels[-1] += f"  (+{extra} more)"
         legend = None

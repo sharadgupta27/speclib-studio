@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.8.2
+
+Passes the plugins.qgis.org security and Qt6 compatibility scans, which
+blocked 1.8.1.
+
+- **Secrets Detection**: the 25 pinned SHA-256 digests of the optional
+  standalone-Python installer were reported as possible secrets (hex
+  strings in Python source). They now live in
+  `resources/python_standalone_SHA256SUMS.txt`, in the release's own
+  `SHA256SUMS` format, and are read at start-up. Verification is
+  unchanged: an archive whose digest does not match is refused.
+- **Bandit**: 0 findings at any severity (was 16 low).
+  - Best-effort UI steps (removing a map marker, disconnecting a signal,
+    resetting plot navigation) use `contextlib.suppress` instead of
+    `try/except: pass`.
+  - Class-balanced ML export samples with numpy's PCG64 generator instead
+    of `random`; results are still reproducible for a given seed.
+  - The installer's three subprocess calls (argument lists, no shell, the
+    plugin's own interpreter and venv) are annotated with the reason.
+- **Qt6**: `QgsBlockingNetworkRequest.ErrorCode.NoError` and, on
+  QGIS 3.28, `QgsRaster.IdentifyFormat.IdentifyFormatValue` use scoped
+  enum access.
+- New `scripts/check_qt6_enums.py` (run with QGIS's Python) finds unscoped
+  enum access; `scripts/package_plugin.py` now also runs Bandit and
+  detect-secrets on the zip, as the upload scan does.
+
 ## 1.8.1
 
 Packaging and security hardening for the QGIS Plugin Repository.

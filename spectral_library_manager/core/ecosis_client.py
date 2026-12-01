@@ -37,7 +37,7 @@ def _get_json(url: str, timeout: float = 30.0) -> dict:
         raise EcosisError(f"refusing to fetch a URL outside {API_BASE}: {url}")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310 - https API_BASE only
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310
             raw = response.read().decode("utf-8")
     except urllib.error.URLError as exc:
         raise EcosisError(f"could not reach ecosis.org: {exc}") from exc

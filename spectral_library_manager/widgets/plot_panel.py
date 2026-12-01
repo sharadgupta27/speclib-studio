@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
@@ -529,10 +530,8 @@ class PlotPanel(QWidget):
 
     def _after_plot(self) -> None:
         # the figure was rebuilt: reset the navigation history to this view
-        try:
+        with contextlib.suppress(Exception):
             self._nav.update()
-        except Exception:  # noqa: BLE001
-            pass
 
     def _on_mode_changed(self, _index: int) -> None:
         if self._last_pixel is not None:

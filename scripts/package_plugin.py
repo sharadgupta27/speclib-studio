@@ -19,7 +19,12 @@ The checks come in two groups:
    ``metadata.txt`` with a ``[general]`` section, the required metadata,
    a readable icon, reachable tracker/repository/homepage URLs, a
    ``LICENSE`` file, and an author name without slashes.
-2. **Release hygiene.** What reviewers and users notice after the
+2. **Security scan.** The two blocking checks of the plugins.qgis.org
+   "Security Scanning" step, run on the unpacked zip: Bandit (any finding,
+   any severity) and detect-secrets (any finding). Needs ``bandit`` and
+   ``detect-secrets`` (``pip install -r requirements-dev.txt``). The Qt6
+   enum check needs QGIS's Python: see ``scripts/check_qt6_enums.py``.
+3. **Release hygiene.** What reviewers and users notice after the
    upload: a semantic version that matches CHANGELOG.md and the
    metadata changelog, a compatible QGIS version range, a one-line
    description, ``classFactory`` in ``__init__.py``, every module
@@ -36,8 +41,11 @@ import ast
 import configparser
 import hashlib
 import io
+import json
 import re
+import subprocess  # nosec B404
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 import zipfile
@@ -254,6 +262,40 @@ def check_release(zip_path: Path, meta: dict[str, str], report: Report) -> None:
     report.check(b"GNU GENERAL PUBLIC LICENSE" in shipped, "license is GPL (required for plugins.qgis.org)")
 
 
+def security_scan(zip_path: Path, report: Report) -> None:
+    """Bandit and detect-secrets on the unpacked zip, as plugins.qgis.org runs them."""
+
+    print("\nsecurity scan (blocking on plugins.qgis.org)")
+    with tempfile.TemporaryDirectory() as tmp:
+        with zipfile.ZipFile(zip_path) as zf:
+            zf.extractall(tmp)
+        bandit = subprocess.run(  # nosec B603 - fixed argument list
+            [sys.executable, "-m", "bandit", "-r", "-q", "-f", "json", tmp],
+            capture_output=True, text=True,
+        )
+        try:
+            results = json.loads(bandit.stdout)["results"]
+        except (ValueError, KeyError):
+            report.warn("bandit not available: pip install -r requirements-dev.txt")
+        else:
+            found = [f"{Path(r['filename']).name}:{r['line_number']} {r['test_id']}" for r in results]
+            report.check(not found, "Bandit: no findings at any severity", ", ".join(found[:6]))
+        # Scan "." from inside the folder: given an absolute temp path,
+        # detect-secrets 1.5 silently skips every file.
+        secrets = subprocess.run(  # nosec B603 - fixed argument list
+            [sys.executable, "-c", "from detect_secrets.main import main; raise SystemExit(main())",
+             "scan", "--all-files", "."],
+            capture_output=True, text=True, cwd=tmp,
+        )
+        try:
+            found_secrets = json.loads(secrets.stdout)["results"]
+        except (ValueError, KeyError):
+            report.warn("detect-secrets not available: pip install -r requirements-dev.txt")
+        else:
+            flagged = [f"{Path(f).name}:{x['line_number']} {x['type']}" for f, xs in found_secrets.items() for x in xs]
+            report.check(not flagged, "detect-secrets: no findings", ", ".join(flagged[:6]))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", type=Path, help="check an existing zip instead of building one")
@@ -268,6 +310,7 @@ def main() -> int:
 
     report = Report()
     meta = validate_upload(zip_path, report, args.offline)
+    security_scan(zip_path, report)
     check_release(zip_path, meta, report)
     print(f"\n{report.failed} failed, {report.warned} warnings")
     return 1 if report.failed else 0

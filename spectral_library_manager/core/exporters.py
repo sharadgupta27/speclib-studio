@@ -4,7 +4,6 @@ exports them to CSV or Parquet, with optional class-balanced sampling.
 
 from __future__ import annotations
 
-import random
 from collections import defaultdict
 from typing import Any
 
@@ -70,13 +69,14 @@ def balanced_sample(
         return []
 
     target = n_per_class if n_per_class is not None else min(len(g) for g in groups.values())
-    rng = random.Random(random_state)
+    # numpy's PCG64 generator: reproducible for a given random_state (not used for security).
+    rng = np.random.default_rng(random_state)
 
     balanced: list[tuple[Sample, Spectrum]] = []
     for members in groups.values():
         take = min(target, len(members))
-        balanced.extend(rng.sample(members, take))
-    rng.shuffle(balanced)
+        balanced.extend(members[i] for i in rng.choice(len(members), size=take, replace=False))
+    balanced = [balanced[i] for i in rng.permutation(len(balanced))]
     return balanced
 
 

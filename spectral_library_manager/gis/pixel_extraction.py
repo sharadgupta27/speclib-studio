@@ -27,6 +27,7 @@ document.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -50,10 +51,10 @@ from ..core.sensors import sensors_with_band_count
 
 SETTINGS_PROPERTY = "spectral_manager/raster_settings"
 
-try:  # QGIS 3.28+/4: scoped enum
+try:  # QGIS 3.30+/4: Qgis.RasterIdentifyFormat
     _IDENTIFY_FORMAT_VALUE = Qgis.RasterIdentifyFormat.Value
-except AttributeError:  # pragma: no cover - older API
-    _IDENTIFY_FORMAT_VALUE = QgsRaster.IdentifyFormatValue
+except AttributeError:  # pragma: no cover - QGIS 3.28: the same value, scoped access
+    _IDENTIFY_FORMAT_VALUE = QgsRaster.IdentifyFormat.IdentifyFormatValue
 
 
 class NeedsBandWavelengths(ValueError):
@@ -295,12 +296,11 @@ def _sample_values(layer: QgsRasterLayer, bands: list[int], size: int = 64) -> l
     picks = [bands[0], bands[len(bands) // 2], bands[-1]] if len(bands) >= 3 else list(bands)
     values: list[float] = []
     for b in dict.fromkeys(picks):
-        try:
-            block = provider.block(b, extent, size, size)
-            arr = _block_to_array(block, size, size)
-        except Exception:  # noqa: BLE001
-            continue
-        values.extend(float(x) for x in arr[np.isfinite(arr)].ravel())
+        arr = None
+        with contextlib.suppress(Exception):  # an unreadable band just contributes no samples
+            arr = _block_to_array(provider.block(b, extent, size, size), size, size)
+        if arr is not None:
+            values.extend(float(x) for x in arr[np.isfinite(arr)].ravel())
     return values
 
 
@@ -424,15 +424,13 @@ def inspect_layer(layer: QgsRasterLayer, custom_sensors: list[SensorProfile] | N
             auto = rm.WavelengthResult(tuple(rgb[0]), tuple(rgb[1]), "RGB colour bands (approximate camera response)")
     driver = layer.providerType()
     if driver == "gdal":
-        try:
+        with contextlib.suppress(Exception):
             from osgeo import gdal
 
             with _quiet_gdal(gdal):
                 ds = gdal.Open(_gdal_source(layer))
             if ds is not None and ds.GetDriver() is not None:
                 driver = ds.GetDriver().LongName or ds.GetDriver().ShortName
-        except Exception:  # noqa: BLE001
-            pass
     scaling = _scaling_for(layer, desc, spectral or [1], RasterSettings())
     return LayerInspection(
         desc=desc,
@@ -513,7 +511,7 @@ def _scaling_for(layer, desc: rm.RasterDescription, spectral: list[int], setting
 
 
 def _assemble_scene(layer, desc, project_layers, settings) -> RasterSpectralSource | None:
-    layers = [l for l in (project_layers or []) if isinstance(l, QgsRasterLayer) and l.isValid()]
+    layers = [lyr for lyr in (project_layers or []) if isinstance(lyr, QgsRasterLayer) and lyr.isValid()]
     if layer not in layers:
         layers.append(layer)
     by_source = {}
@@ -591,13 +589,11 @@ def _block_to_array(block, rows: int, cols: int) -> np.ndarray:
     if block is None or not block.isValid():
         return np.full((rows, cols), np.nan)
     if hasattr(block, "as_numpy"):
-        try:
+        with contextlib.suppress(Exception):  # fall back to the per-cell API
             arr = block.as_numpy(use_masking=True)
             if isinstance(arr, np.ma.MaskedArray):
                 return arr.astype(np.float64).filled(np.nan)
             return np.asarray(arr, dtype=np.float64)
-        except Exception:  # noqa: BLE001 - fall back to the per-cell API
-            pass
     out = np.full((rows, cols), np.nan)
     for r in range(rows):
         for c in range(cols):

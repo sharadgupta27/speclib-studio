@@ -16,7 +16,8 @@ from __future__ import annotations
 import importlib
 import os
 import platform
-import subprocess
+# subprocess is used only with argument lists, never a shell.
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
@@ -158,7 +159,8 @@ def create_venv(progress_callback: ProgressCallback | None = None) -> tuple[bool
         return False, "No usable Python interpreter found to create the virtual environment."
 
     try:
-        result = subprocess.run(
+        # Argument list, no shell: the plugin's own interpreter creating its private venv.
+        result = subprocess.run(  # nosec B603
             [python_path, "-m", "venv", VENV_DIR],
             capture_output=True, text=True, timeout=120,
             env=_clean_subprocess_env(), **_subprocess_kwargs(),
@@ -196,7 +198,8 @@ def _run_pip_install(pkg_specs: list[str], progress_callback: ProgressCallback |
     stderr_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     timeout = 300 * max(len(pkg_specs), 1)
     try:
-        proc = subprocess.Popen(cmd, stdout=stdout_file, stderr=stderr_file, env=env, **kwargs)
+        # Argument list, no shell: pip of the private venv installing the plugin's declared dependencies.
+        proc = subprocess.Popen(cmd, stdout=stdout_file, stderr=stderr_file, env=env, **kwargs)  # nosec B603
         start = time.time()
         while True:
             try:
