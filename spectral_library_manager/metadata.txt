@@ -5,7 +5,7 @@ qgisMaximumVersion=4.99
 description=Manage field and lab spectral libraries in a GeoPackage store, read and compare pixel spectra from any image QGIS opens, and export ML-ready spectral datasets.
 version=1.8.2
 author=Sharad Kumar Gupta
-email=skg.tau@gmail.com
+email=sharadgupta27@gmail.com
 
 about=Central spectral-library store (GeoPackage/SQLite) for field and lab spectroscopy, with importers for generic CSV/TSV, ENVI spectral libraries and ASD text exports, plus live search/import from ecosis.org and local-archive import of JHU/ASTER/ECOSTRESS and the USGS Spectral Library (SP07). Binds spectra to QGIS vector features (one sample <-> many spectra), lets you click pixels of any raster QGIS opens (GeoTIFF/COG, ENVI, ERDAS IMG, JPEG2000, NetCDF, GeoPackage, VRT, PNG/JPEG photos, per-band Landsat and Sentinel-2 files) to read their spectrum (wavelengths from file metadata, band names or 20+ sensor profiles; alpha and bad bands excluded; reflectance scaling decided per layer and saved in the project), average 3x3/5x5 windows, pin and compare pixels, see spectral indices, save pixels as located library samples, and compare spectra against library entries (spectral angle mapper, correlation, RMSE, SID), and provides research-grade pre-processing (sensor bandpass resampling for Sentinel-2/Landsat/EnMAP/PRISMA/EMIT, continuum removal, normalization, Savitzky-Golay smoothing, cross-library grid resampling) plus balanced CSV/Parquet export for ML training. Ships real-world-shaped soil and vegetation spectral example libraries as a quick start.
 
