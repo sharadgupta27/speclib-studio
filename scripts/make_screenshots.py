@@ -195,7 +195,7 @@ for name in sorted(os.listdir(prod)):
         lyr = QgsRasterLayer(os.path.join(prod, name), name, "gdal")
         QgsProject.instance().addMapLayer(lyr)
         layers.append(lyr)
-b04 = next(l for l in layers if l.name() == "B04.tif")
+b04 = next(lyr for lyr in layers if lyr.name() == "B04.tif")
 from osgeo import gdal
 import numpy as np
 

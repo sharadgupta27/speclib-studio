@@ -11,7 +11,6 @@ import pytest
 from spectral_library_manager.core import cleaning, ecosis_client, exporters, importers, processing, sensors, similarity
 from spectral_library_manager.core.db import SpectralLibraryStore
 from spectral_library_manager.core.examples import build_example_pairs
-from spectral_library_manager.core.importers import ImportDefaults
 from spectral_library_manager.core.models import Sample, Spectrum
 
 
